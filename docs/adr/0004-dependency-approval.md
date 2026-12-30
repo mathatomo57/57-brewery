@@ -1,7 +1,22 @@
-# 0004 依存関係の変更には承認を求める
+---
+type: Architecture Decision
+title: "0004 依存関係の変更には承認を求める"
+description: package.json や lock ファイルが変わったら、オーナーが承認するまで PR を作らない。
+tags: [security, github]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: done
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+sources:
+  - id: pr-7
+    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/7
+    title: Issue のラベルから作業を始めて PR を作成
+  - id: code-owners
+    resource: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+    title: About code owners
+---
 
-- 状態: 実装済み
-- 日付: 2026-12-30
+# 0004 依存関係の変更には承認を求める
 
 ## 背景
 

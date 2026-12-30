@@ -1,7 +1,25 @@
-# 0007 費用に上限を設ける
+---
+type: Architecture Decision
+title: "0007 費用に上限を設ける"
+description: Claude の利用料、タスクの時間、自動修正の回数、コンテナの起動時間に上限を設ける。
+tags: [cost]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: partial
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+sources:
+  - id: pr-5
+    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/5
+    title: 1 回の作業に 30 分の上限を追加
+  - id: pr-9
+    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/9
+    title: Issue からの実行が終わったらコンテナを止める
+  - id: containers-pricing
+    resource: https://developers.cloudflare.com/containers/platform/pricing/
+    title: Containers の Pricing
+---
 
-- 状態: 採用、一部実装済み
-- 日付: 2026-12-30
+# 0007 費用に上限を設ける
 
 ## 背景
 

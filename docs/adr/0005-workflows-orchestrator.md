@@ -1,7 +1,28 @@
-# 0005 進行役を Cloudflare Workflows に移す
+---
+type: Architecture Decision
+title: "0005 進行役を Cloudflare Workflows に移す"
+description: 実行の手順は Workflows が進め、変更は R2 に保存し、AgentSandbox は作業場の操作に専念する。
+tags: [architecture, cost]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: planned
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+sources:
+  - id: workflows
+    resource: https://developers.cloudflare.com/workflows/
+    title: Cloudflare Workflows
+  - id: wait-for-event
+    resource: https://developers.cloudflare.com/workflows/build/events-and-parameters/
+    title: Workflows の Events and parameters
+  - id: snapshots
+    resource: https://developers.cloudflare.com/containers/guides/snapshots/
+    title: Containers の Use snapshots
+  - id: queues
+    resource: https://developers.cloudflare.com/queues/
+    title: Cloudflare Queues
+---
 
-- 状態: 採用、未実装
-- 日付: 2026-12-30
+# 0005 進行役を Cloudflare Workflows に移す
 
 ## 背景
 

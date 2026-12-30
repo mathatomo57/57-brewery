@@ -1,7 +1,19 @@
-# 0003 コンテナの通信は許可したものだけを通す
+---
+type: Architecture Decision
+title: "0003 コンテナの通信は許可したものだけを通す"
+description: コンテナから通信できる相手を AI Gateway、GitHub の clone、npm のダウンロードに限る。
+tags: [security, network]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: done
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+sources:
+  - id: pr-6
+    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/6
+    title: コンテナから npm のダウンロードだけを許可
+---
 
-- 状態: 実装済み
-- 日付: 2026-12-30
+# 0003 コンテナの通信は許可したものだけを通す
 
 ## 背景
 

@@ -1,3 +1,12 @@
+---
+type: Glossary
+title: 用語集
+description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
+tags: [domain]
+status: stable
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+---
+
 # 用語集
 
 このシステムで使う用語と、その関係をまとめます。

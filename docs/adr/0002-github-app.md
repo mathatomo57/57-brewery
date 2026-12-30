@@ -1,7 +1,19 @@
-# 0002 GitHub の認証に GitHub App を使う
+---
+type: Architecture Decision
+title: "0002 GitHub の認証に GitHub App を使う"
+description: 個人のアクセストークンをやめ、権限と対象を絞った 1 時間のトークンを GitHub App で発行する。
+tags: [security, github]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: done
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+sources:
+  - id: pr-4
+    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/4
+    title: GitHub の認証を GitHub App に変更
+---
 
-- 状態: 実装済み
-- 日付: 2026-12-30
+# 0002 GitHub の認証に GitHub App を使う
 
 ## 背景
 

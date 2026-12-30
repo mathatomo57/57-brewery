@@ -4,8 +4,11 @@ GitHub の Issue にラベルを付けると、コンテナの中で Claude Code
 
 ## 作業の前に読む文書
 
+`docs/` は Open Knowledge Format（OKF）v0.3 の形式です。`docs/index.md` から必要なものを選んで読んでください。
+
 - `docs/glossary.md`: 用語と、用語どうしの関係。コードの名前もこの用語に合わせる
 - `docs/adr/`: 設計で決めたことと理由。決定に反する変更が必要なら、コードだけを変えずに新しい ADR を提案する
+- `docs/writing-knowledge.md`: `docs/` を編集するときの書き方
 
 ## 守ること
 

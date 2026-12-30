@@ -1,7 +1,19 @@
-# 0001 鍵は Worker だけが持ち、PR も Worker が作る
+---
+type: Architecture Decision
+title: "0001 鍵は Worker だけが持ち、PR も Worker が作る"
+description: コンテナには本物の鍵を渡さず、変更の読み取りと PR の作成は Worker が行う。
+tags: [security, github]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: done
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+sources:
+  - id: pr-2
+    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/2
+    title: Claude Code を動かして PR を作る Worker を追加
+---
 
-- 状態: 実装済み
-- 日付: 2026-12-30
+# 0001 鍵は Worker だけが持ち、PR も Worker が作る
 
 ## 背景
 

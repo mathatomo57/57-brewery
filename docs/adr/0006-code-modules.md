@@ -1,7 +1,15 @@
-# 0006 コードを役割で 4 つに分ける
+---
+type: Architecture Decision
+title: "0006 コードを役割で 4 つに分ける"
+description: src を entry、factory、sandbox、github に分け、手順の順番は factory だけが知る。
+tags: [architecture]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: planned
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+---
 
-- 状態: 採用、未実装
-- 日付: 2026-12-30
+# 0006 コードを役割で 4 つに分ける
 
 ## 背景
 
