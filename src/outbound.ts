@@ -28,7 +28,24 @@ export class Outbound extends WorkerEntrypoint<Env> {
       return this.readRepository(request, url);
     }
 
+    if (url.hostname === "registry.npmjs.org") {
+      return this.readPackage(request);
+    }
+
     return new Response(`${url.hostname} is not reachable from this sandbox\n`, { status: 403 });
+  }
+
+  // Allows downloads only. Publishing a package would be a way to send code out
+  // of the sandbox.
+  private async readPackage(request: Request): Promise<Response> {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("This sandbox can only download from npm\n", { status: 403 });
+    }
+
+    const headers = new Headers(request.headers);
+    headers.delete("authorization");
+    headers.delete("cookie");
+    return fetch(new Request(request, { headers, redirect: "manual" }));
   }
 
   // Allows only the two requests that Git sends to clone or fetch. A push

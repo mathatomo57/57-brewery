@@ -335,6 +335,12 @@ export class AgentSandbox extends DurableObject<Env> {
       ANTHROPIC_API_KEY: "provided-by-worker",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       IS_SANDBOX: "1",
+      // Packages cannot run code while they are installed. Outbound blocks the
+      // requests for audits.
+      npm_config_ignore_scripts: "true",
+      npm_config_audit: "false",
+      npm_config_fund: "false",
+      npm_config_update_notifier: "false",
     };
   }
 
