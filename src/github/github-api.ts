@@ -6,7 +6,7 @@ export class GitHubError extends Error {}
 
 export async function callGitHub<T>(
 	token: string,
-	method: "GET" | "POST",
+	method: "GET" | "POST" | "PATCH",
 	path: string,
 	schema: z.ZodType<T>,
 	payload?: object,

@@ -6,15 +6,18 @@ const GitObject = z.object({ sha: z.string() });
 const Commit = z.object({ tree: GitObject });
 const PullRequest = z.object({ html_url: z.string(), number: z.number() });
 
-export type PullRequestOptions = {
+export type CommitOptions = {
 	token: string;
 	repository: string;
-	baseBranch: string;
 	baseCommit: string;
 	branch: string;
 	title: string;
-	body: string;
 	files: Array<ChangedFile>;
+};
+
+export type PullRequestOptions = CommitOptions & {
+	baseBranch: string;
+	body: string;
 };
 
 // Returns the canonical "owner/name" of a github.com URL.
@@ -23,29 +26,24 @@ export function parseRepository(url: string): string | undefined {
 	return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
-// Commits the files on a new branch and opens a pull request. This runs in
-// the Worker, so the sandbox never gets write access to GitHub.
-export async function createPullRequest(
-	options: PullRequestOptions,
-): Promise<{ url: string; number: number; branch: string }> {
-	const { baseBranch, baseCommit, branch, title, body, files } = options;
+function call<T>(
+	token: string,
+	repository: string,
+	method: "GET" | "POST" | "PATCH",
+	path: string,
+	schema: z.ZodType<T>,
+	payload?: object,
+): Promise<T> {
+	return callGitHub(token, method, `/repos/${repository}${path}`, schema, payload);
+}
 
-	function call<T>(
-		method: "GET" | "POST",
-		path: string,
-		schema: z.ZodType<T>,
-		payload?: object,
-	): Promise<T> {
-		return callGitHub(
-			options.token,
-			method,
-			`/repos/${options.repository}${path}`,
-			schema,
-			payload,
-		);
-	}
-
-	const base = await call("GET", `/git/commits/${baseCommit}`, Commit);
+// Builds a commit, on top of baseCommit, with the given files. Does not move
+// any branch; the caller decides which ref to point at the new commit.
+async function createCommit(
+	options: Omit<CommitOptions, "branch">,
+): Promise<{ sha: string }> {
+	const { token, repository, baseCommit, title, files } = options;
+	const base = await call(token, repository, "GET", `/git/commits/${baseCommit}`, Commit);
 	const entries = [];
 
 	// One at a time, because GitHub limits concurrent writes.
@@ -55,32 +53,58 @@ export async function createPullRequest(
 			continue;
 		}
 
-		const blob = await call("POST", "/git/blobs", GitObject, {
+		const blob = await call(token, repository, "POST", "/git/blobs", GitObject, {
 			content: file.content.toBase64(),
 			encoding: "base64",
 		});
 		entries.push({ path: file.path, mode: file.mode, type: "blob", sha: blob.sha });
 	}
 
-	const tree = await call("POST", "/git/trees", GitObject, {
+	const tree = await call(token, repository, "POST", "/git/trees", GitObject, {
 		base_tree: base.tree.sha,
 		tree: entries,
 	});
-	const commit = await call("POST", "/git/commits", GitObject, {
+	return call(token, repository, "POST", "/git/commits", GitObject, {
 		message: title,
 		tree: tree.sha,
 		parents: [baseCommit],
 	});
-	await call("POST", "/git/refs", z.unknown(), {
+}
+
+// Adds a commit to an existing branch, without overwriting commits that
+// someone else may have pushed in the meantime.
+export async function addCommit(options: CommitOptions): Promise<string> {
+	const { token, repository, branch } = options;
+	const commit = await createCommit(options);
+	await call(token, repository, "PATCH", `/git/refs/heads/${branch}`, z.unknown(), {
+		sha: commit.sha,
+		force: false,
+	});
+	return commit.sha;
+}
+
+// Commits the files on a new branch and opens a pull request. This runs in
+// the Worker, so the sandbox never gets write access to GitHub.
+export async function createPullRequest(
+	options: PullRequestOptions,
+): Promise<{ url: string; number: number; branch: string; commit: string }> {
+	const { token, repository, baseBranch, branch, body, title } = options;
+	const commit = await createCommit(options);
+	await call(token, repository, "POST", "/git/refs", z.unknown(), {
 		ref: `refs/heads/${branch}`,
 		sha: commit.sha,
 	});
-	const pullRequest = await call("POST", "/pulls", PullRequest, {
+	const pullRequest = await call(token, repository, "POST", "/pulls", PullRequest, {
 		title,
 		body,
 		head: branch,
 		base: baseBranch,
 	});
 
-	return { url: pullRequest.html_url, number: pullRequest.number, branch };
+	return {
+		url: pullRequest.html_url,
+		number: pullRequest.number,
+		branch,
+		commit: commit.sha,
+	};
 }
