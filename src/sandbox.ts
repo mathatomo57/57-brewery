@@ -12,7 +12,10 @@ const exitCodePath = `${taskDirectory}/exit-code`;
 const pidPath = `${taskDirectory}/pid`;
 const inactivityTimeout = 30 * 60 * 1000;
 const taskCheckInterval = 60 * 1000;
+const taskTimeLimit = 30 * 60 * 1000;
 const taskKey = "task";
+export const taskDeadlineKey = "task-deadline";
+const taskTimedOutKey = "task-timed-out";
 const checkoutKey = "checkout";
 const maxChangedFiles = 100;
 const maxChangedBytes = 5 * 1024 * 1024;
@@ -38,6 +41,28 @@ echo "$?" >"$dir/exit-code.tmp" && mv "$dir/exit-code.tmp" "$dir/exit-code"`;
 const taskRunningScript = `read -r pid boot <"$1" &&
 	[ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] &&
 	kill -0 "$pid"`;
+
+// Stops every process except the first one, which keeps the container running.
+// Commands that Claude Code starts can be in other process groups. Succeeds
+// only if /proc shows that nothing else runs.
+const stopTaskScript = `for i in 1 2 3 4 5 6 7 8 9 10; do
+	kill -s KILL -- -1 2>/dev/null
+	left=0
+	for dir in /proc/[0-9]*; do
+		pid=\${dir#/proc/}
+		[ "$pid" = 1 ] || [ "$pid" = "$$" ] && continue
+		read -r stat 2>/dev/null <"$dir/stat" || continue
+		case "\${stat##*) }" in Z* | X*) ;; *) left=1 ;; esac
+	done
+	[ "$left" = 0 ] && exit 0
+	sleep 0.2
+done
+exit 1`;
+
+const timedOutStatus: TaskStatus = {
+  state: "failed",
+  error: `The task was stopped after ${taskTimeLimit / 60_000} minutes`,
+};
 
 const ResultEvent = z.object({
   type: z.literal("result"),
@@ -145,6 +170,7 @@ export class AgentSandbox extends DurableObject<Env> {
 
       await this.files.remove(taskDirectory, { recursive: true, force: true });
       await this.files.mkdir(taskDirectory);
+      this.ctx.storage.kv.delete(taskTimedOutKey);
 
       await this.container.exec(
         ["/bin/sh", "-c", taskScript, "agent", taskDirectory, ...this.agentCommand(prompt)],
@@ -157,6 +183,7 @@ export class AgentSandbox extends DurableObject<Env> {
       );
 
       this.ctx.storage.kv.put(taskKey, "started");
+      this.ctx.storage.kv.put(taskDeadlineKey, Date.now() + taskTimeLimit);
       await this.ctx.storage.setAlarm(Date.now() + taskCheckInterval);
       return "started";
     });
@@ -167,16 +194,49 @@ export class AgentSandbox extends DurableObject<Env> {
       return;
     }
 
-    if ((await this.taskStatus()).state === "running") {
-      await this.ctx.storage.setAlarm(Date.now() + taskCheckInterval);
-      return;
+    // Code in the sandbox can make the check fail. Then the time limit still
+    // applies.
+    const running = await this.taskStatus().then(
+      ({ state }) => state === "running",
+      () => true,
+    );
+
+    if (running) {
+      const deadline = this.ctx.storage.kv.get<number>(taskDeadlineKey) ?? Infinity;
+
+      if (Date.now() < deadline) {
+        await this.ctx.storage.setAlarm(Math.min(Date.now() + taskCheckInterval, deadline));
+        return;
+      }
+
+      await this.stopTask();
     }
 
     this.ctx.storage.kv.delete(taskKey);
+    this.ctx.storage.kv.delete(taskDeadlineKey);
+  }
+
+  // Keeps the container, so that the changes up to this point can be read.
+  private async stopTask(): Promise<void> {
+    // First, so that the task counts as failed even if the next step throws.
+    this.ctx.storage.kv.put(taskTimedOutKey, true);
+    console.warn("The task reached the time limit");
+    const stopped = await this.run(["/bin/sh", "-c", stopTaskScript], "/", {}).catch(
+      () => undefined,
+    );
+
+    if (stopped?.exitCode !== 0) {
+      console.warn("Could not stop the task, so the container is stopped");
+      await this.container.destroy();
+    }
   }
 
   async readTask(): Promise<TaskStatus> {
     if (!this.container.running) {
+      if (this.ctx.storage.kv.get(taskTimedOutKey) !== undefined) {
+        return timedOutStatus;
+      }
+
       return this.ctx.storage.kv.get(taskKey) === undefined ? { state: "none" } : { state: "lost" };
     }
 
@@ -295,6 +355,8 @@ export class AgentSandbox extends DurableObject<Env> {
     if (!this.container.running) {
       this.ctx.storage.kv.delete(taskKey);
       this.ctx.storage.kv.delete(checkoutKey);
+      this.ctx.storage.kv.delete(taskDeadlineKey);
+      this.ctx.storage.kv.delete(taskTimedOutKey);
       this.container.start({
         image: this.container.images.agent,
         instance: "standard-1",
@@ -314,6 +376,10 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   private async taskStatus(): Promise<TaskStatus> {
+    if (this.ctx.storage.kv.get(taskTimedOutKey) !== undefined) {
+      return timedOutStatus;
+    }
+
     const exitCode = await this.readOptionalText(exitCodePath);
 
     if (exitCode !== undefined) {
