@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { ChangedFile } from "./changes";
+import { callGitHub } from "./github-api";
 
 const GitObject = z.object({ sha: z.string() });
 const Commit = z.object({ tree: GitObject });
 const PullRequest = z.object({ html_url: z.string(), number: z.number() });
-const ErrorBody = z.object({ message: z.string() });
 
 export type PullRequestOptions = {
 	token: string;
@@ -16,8 +16,6 @@ export type PullRequestOptions = {
 	body: string;
 	files: Array<ChangedFile>;
 };
-
-export class GitHubError extends Error {}
 
 // Returns the canonical "owner/name" of a github.com URL.
 export function parseRepository(url: string): string | undefined {
@@ -32,35 +30,19 @@ export async function createPullRequest(
 ): Promise<{ url: string; number: number; branch: string }> {
 	const { baseBranch, baseCommit, branch, title, body, files } = options;
 
-	async function call<T>(
+	function call<T>(
 		method: "GET" | "POST",
 		path: string,
 		schema: z.ZodType<T>,
 		payload?: object,
 	): Promise<T> {
-		const response = await fetch(`https://api.github.com/repos/${options.repository}${path}`, {
+		return callGitHub(
+			options.token,
 			method,
-			redirect: "manual",
-			headers: {
-				accept: "application/vnd.github+json",
-				authorization: `Bearer ${options.token}`,
-				"content-type": "application/json",
-				// GitHub rejects requests without a user agent.
-				"user-agent": "cloudflare-worker",
-				"x-github-api-version": "2026-03-10",
-			},
-			...(payload === undefined ? null : { body: JSON.stringify(payload) }),
-		});
-		const json = await response.json().catch(() => null);
-
-		if (!response.ok) {
-			const error = ErrorBody.safeParse(json);
-			throw new GitHubError(
-				`GitHub responded with ${response.status} to ${method} ${path}: ${error.success ? error.data.message : "no message"}`,
-			);
-		}
-
-		return schema.parse(json);
+			`/repos/${options.repository}${path}`,
+			schema,
+			payload,
+		);
 	}
 
 	const base = await call("GET", `/git/commits/${baseCommit}`, Commit);
