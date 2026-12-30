@@ -213,6 +213,97 @@ describe("webhook filter", () => {
 	});
 });
 
+type WorkflowRunOptions = {
+	action?: string;
+	conclusion?: string | null;
+	event?: string;
+	path?: string;
+	repository?: string;
+	headBranch?: string;
+	headSha?: string;
+};
+
+const fixCommit = "b3cbd5bbd7e81436d2eee04537ea2b4c0cad4cdf";
+
+function workflowRunPayloadFor(options: WorkflowRunOptions): string {
+	return JSON.stringify({
+		action: options.action ?? "completed",
+		workflow_run: {
+			id: 42,
+			event: options.event ?? "pull_request",
+			path: options.path ?? ".github/workflows/check.yml",
+			conclusion: options.conclusion === undefined ? "failure" : options.conclusion,
+			head_branch: options.headBranch ?? "agent/issue-930-abcdef12",
+			head_sha: options.headSha ?? fixCommit,
+		},
+		repository: { full_name: options.repository ?? "test-owner/test-repo" },
+	});
+}
+
+async function workflowRun(options: WorkflowRunOptions = {}): Promise<Response> {
+	const payload = workflowRunPayloadFor(options);
+	return deliver(payload, {
+		"x-github-event": "workflow_run",
+		"x-github-delivery": crypto.randomUUID(),
+		"x-hub-signature-256": await sign(payload),
+	});
+}
+
+function jobFor(issue: number, overrides: Partial<IssueJob> & { branch: string }): IssueJob {
+	return {
+		issue,
+		title: "タイトル",
+		body: "本文",
+		delivery: "delivery",
+		kind: "create",
+		phase: "done",
+		fixAttempts: 0,
+		prUrl: "https://github.com/test-owner/test-repo/pull/7",
+		...overrides,
+	} as IssueJob;
+}
+
+async function seedJob(issue: number, job: IssueJob): Promise<void> {
+	await runInDurableObject(sandboxFor(issue), (_instance, state) => state.storage.kv.put(jobKey, job));
+}
+
+describe("workflow_run webhook filter", () => {
+	it.each<[string, WorkflowRunOptions]>([
+		["another action", { action: "in_progress" }],
+		["a conclusion that is not a failure", { conclusion: "success" }],
+		["another triggering event", { event: "push" }],
+		["another workflow file", { path: ".github/workflows/other.yml" }],
+		["another repository", { repository: "test-owner/other" }],
+		["a branch that is not an agent branch", { headBranch: "main" }],
+		["a branch with a short hex suffix", { headBranch: "agent/issue-930-abcdef1" }],
+	])("ignores %s before reaching the sandbox", async (_description, options) => {
+		const response = await workflowRun(options);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("Ignored");
+	});
+
+	it("ignores a commit that the factory did not make last", async () => {
+		await seedJob(931, jobFor(931, { branch: "agent/issue-931-aaaaaaaa", lastCommit: "a".repeat(40) }));
+		const response = await workflowRun({
+			headBranch: "agent/issue-931-aaaaaaaa",
+			headSha: "b".repeat(40),
+		});
+		expect(response.status).toBe(202);
+		expect(await response.text()).toBe("ignored");
+		expect((await stored<IssueJob>(931, jobKey))?.fixAttempts).toBe(0);
+	});
+
+	it("ignores a run for a job that has not finished", async () => {
+		await seedJob(
+			932,
+			jobFor(932, { branch: "agent/issue-932-aaaaaaaa", lastCommit: fixCommit, phase: "working" }),
+		);
+		const response = await workflowRun({ headBranch: "agent/issue-932-aaaaaaaa", headSha: fixCommit });
+		expect(response.status).toBe(202);
+		expect(await response.text()).toBe("ignored");
+	});
+});
+
 // These tests clone a small public repository into a real container.
 describe("work on an issue", () => {
 	it("waits for approval of dependency changes, then opens a pull request", async () => {
@@ -300,7 +391,9 @@ describe("work on an issue", () => {
 				body: "",
 				delivery: "1",
 				branch: "agent/x",
+				kind: "create",
 				phase: "publishing",
+				fixAttempts: 0,
 			} satisfies IssueJob);
 			await state.storage.setAlarm(Date.now() + 60_000);
 		});
@@ -310,4 +403,87 @@ describe("work on an issue", () => {
 		expect(comments(5)[0]).toContain("途中で中断しました");
 		expect(pullRequests()).toHaveLength(0);
 	});
+});
+
+// octocat/Hello-World has no agent/issue-* branch, so these tests rewrite the
+// recorded run to its "test" branch and call AgentSandbox directly, instead
+// of going through the webhook (whose branch format it would not match).
+describe("fixing a failed check", () => {
+	async function moveToTestBranch(issue: number): Promise<void> {
+		await runInDurableObject(sandboxFor(issue), (_instance, state) => {
+			const job = state.storage.kv.get<IssueJob>(jobKey);
+			state.storage.kv.put(jobKey, { ...job, branch: "test", lastCommit: fixCommit } as IssueJob);
+		});
+	}
+
+	function startFix(issue: number, runId: number, commit: string): Promise<"started" | "ignored"> {
+		return runInDurableObject(sandboxFor(issue), (instance) =>
+			instance.startFix({ runId, branch: "test", commit }),
+		);
+	}
+
+	it("fixes a failure in the container and commits to the same branch", async () => {
+		await label(7);
+		await waitForPhase(7, "working");
+		await finishTask(7, "echo original >file.txt");
+		await waitForPhase(7, "done");
+		expect(pullRequests()).toHaveLength(1);
+		await moveToTestBranch(7);
+
+		expect(await startFix(7, 1, fixCommit)).toBe("started");
+		await waitForPhase(7, "working");
+		expect(comments(7).at(-1)).toContain("検査の失敗を直しています");
+
+		await finishTask(7, "echo fixed >>file.txt");
+		await waitForPhase(7, "done");
+		expect(comments(7).at(-1)).toContain("修正を追加しました");
+		// A fix adds a commit; it does not open another pull request.
+		expect(pullRequests()).toHaveLength(1);
+
+		const afterFirstFix = await stored<IssueJob>(7, jobKey);
+		expect(afterFirstFix?.fixAttempts).toBe(1);
+		expect(afterFirstFix?.branch).toBe("test");
+		expect(afterFirstFix?.lastCommit).toBeDefined();
+		expect(afterFirstFix?.lastCommit).not.toBe(fixCommit);
+
+		// A second failure of the same, now updated, commit is fixed again.
+		expect(await startFix(7, 2, afterFirstFix?.lastCommit ?? "")).toBe("started");
+		await waitForPhase(7, "working");
+		await finishTask(7, "true", true);
+		await waitForPhase(7, "done");
+		await vi.waitFor(() => expect(comments(7).at(-1)).toContain("作業に失敗しました"));
+
+		const afterSecondFix = await stored<IssueJob>(7, jobKey);
+		expect(afterSecondFix?.fixAttempts).toBe(2);
+		// The failed attempt did not commit, so the recorded commit is unchanged.
+		expect(afterSecondFix?.lastCommit).toBe(afterFirstFix?.lastCommit);
+
+		// A third failure of the same commit has reached the limit, so no task starts.
+		const before = comments(7).length;
+		expect(await startFix(7, 3, afterSecondFix?.lastCommit ?? "")).toBe("ignored");
+		expect(await stored<IssueJob>(7, jobKey)).toEqual(afterSecondFix);
+		expect(comments(7)).toHaveLength(before + 1);
+		expect(comments(7).at(-1)).toContain("自動では直せませんでした");
+	}, 60_000);
+
+	it("waits for approval when a fix changes dependencies", async () => {
+		await label(8);
+		await waitForPhase(8, "working");
+		await finishTask(8, "echo original >file.txt");
+		await waitForPhase(8, "done");
+		await moveToTestBranch(8);
+
+		expect(await startFix(8, 1, fixCommit)).toBe("started");
+		await waitForPhase(8, "working");
+		await finishTask(8, "echo '{}' >package.json");
+		await waitForPhase(8, "waiting");
+		expect(comments(8).at(-1)).toContain("依存関係");
+		expect(pullRequests()).toHaveLength(1);
+
+		await label(8, { label: "allow-deps" });
+		await waitForPhase(8, "done");
+		expect(comments(8).at(-1)).toContain("修正を追加しました");
+		expect(pullRequests()).toHaveLength(1);
+		expect((await stored<IssueJob>(8, jobKey))?.fixAttempts).toBe(1);
+	}, 60_000);
 });

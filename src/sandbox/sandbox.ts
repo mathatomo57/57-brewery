@@ -3,9 +3,15 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { isObjectId, parseRawDiff } from "./changes";
 import type { ChangedFile } from "./changes";
-import { buildPrompt, commentOnIssue, comments } from "../factory/issue-job";
+import {
+  buildPrompt,
+  commentOnIssue,
+  comments,
+  fetchFixPrompt,
+  maxFixAttempts,
+} from "../factory/issue-job";
 import type { IssueJob, IssueRequest } from "../factory/issue-job";
-import { openPullRequest, quote } from "../factory/publish";
+import { addFixCommit, openPullRequest, quote } from "../factory/publish";
 import type { Checkout } from "../factory/publish";
 
 const repositoryDirectory = "/workspace/repo";
@@ -90,6 +96,12 @@ export type CommandResult = {
   exitCode: number;
   stdout: string;
   stderr: string;
+};
+
+export type CheckFailure = {
+  runId: number;
+  branch: string;
+  commit: string;
 };
 
 export type Changes =
@@ -199,7 +211,40 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     const branch = `agent/issue-${request.issue}-${crypto.randomUUID().slice(0, 8)}`;
-    const next: IssueJob = { ...request, branch, phase: "queued" };
+    const next: IssueJob = { ...request, branch, kind: "create", phase: "queued", fixAttempts: 0 };
+    this.ctx.storage.kv.put(jobKey, next);
+    await this.ctx.storage.setAlarm(Date.now());
+    return "started";
+  }
+
+  // Called when GitHub Actions reports that the checks of a pull request the
+  // factory opened have failed.
+  async startFix(request: CheckFailure): Promise<"started" | "ignored"> {
+    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
+
+    // Only a job that finished on this exact branch and commit is fixed. This
+    // keeps a person's own commits on the pull request untouched.
+    if (
+      !job ||
+      job.phase !== "done" ||
+      job.branch !== request.branch ||
+      job.lastCommit !== request.commit
+    ) {
+      return "ignored";
+    }
+
+    if (job.fixAttempts >= maxFixAttempts) {
+      await this.comment(job, comments.couldNotFix(job.prUrl ?? ""));
+      return "ignored";
+    }
+
+    const next: IssueJob = {
+      ...job,
+      kind: "fix",
+      phase: "queued",
+      failedRunId: request.runId,
+      fixAttempts: job.fixAttempts + 1,
+    };
     this.ctx.storage.kv.put(jobKey, next);
     await this.ctx.storage.setAlarm(Date.now());
     return "started";
@@ -285,7 +330,8 @@ export class AgentSandbox extends DurableObject<Env> {
     this.updateJob({ phase: "starting" });
 
     try {
-      const prompt = buildPrompt(job);
+      const prompt =
+        job.kind === "fix" ? await fetchFixPrompt(this.env, job, maxPromptBytes) : buildPrompt(job);
 
       if (new TextEncoder().encode(prompt).byteLength > maxPromptBytes) {
         throw new Error("The issue is too long");
@@ -296,8 +342,11 @@ export class AgentSandbox extends DurableObject<Env> {
         await this.container.destroy();
       }
 
-      await this.comment(job, comments.started);
-      const clone = await this.cloneRepository(this.env.GITHUB_REPOSITORY, undefined);
+      await this.comment(job, job.kind === "fix" ? comments.fixStarted : comments.started);
+      const clone = await this.cloneRepository(
+        this.env.GITHUB_REPOSITORY,
+        job.kind === "fix" ? job.branch : undefined,
+      );
 
       if (clone.exitCode !== 0) {
         throw new Error(clone.stderr);
@@ -351,12 +400,19 @@ export class AgentSandbox extends DurableObject<Env> {
         throw new Error(changes.state === "rejected" ? changes.error : "A task is still running");
       }
 
-      const published = await openPullRequest(this.env, changes, {
-        title: job.title.trim().slice(0, 256) || `Issue #${job.issue}`,
-        body: `Closes #${job.issue}\n\n${quote(result)}`,
-        branch: job.branch,
-        allowDependencyChanges: this.ctx.storage.kv.get(approvalKey) === true,
-      });
+      const allowDependencyChanges = this.ctx.storage.kv.get(approvalKey) === true;
+      const published =
+        job.kind === "fix"
+          ? await addFixCommit(this.env, changes, {
+              message: `Fix checks for #${job.issue}\n\n${quote(result)}`,
+              allowDependencyChanges,
+            })
+          : await openPullRequest(this.env, changes, {
+              title: job.title.trim().slice(0, 256) || `Issue #${job.issue}`,
+              body: `Closes #${job.issue}\n\n${quote(result)}`,
+              branch: job.branch,
+              allowDependencyChanges,
+            });
 
       if (published.state === "needs-approval") {
         // The approval can arrive while the changes are collected.
@@ -375,12 +431,17 @@ export class AgentSandbox extends DurableObject<Env> {
         throw new Error(published.reason);
       }
 
-      await this.endJob(
-        job,
-        published.state === "opened"
-          ? comments.opened(published.url)
-          : comments.noChanges(result),
-      );
+      if (published.state === "no-changes") {
+        return await this.endJob(job, comments.noChanges(result));
+      }
+
+      if (published.state === "opened") {
+        this.updateJob({ prUrl: published.url, lastCommit: published.commit });
+        return await this.endJob(job, comments.opened(published.url));
+      }
+
+      this.updateJob({ lastCommit: published.commit });
+      await this.endJob(job, comments.fixCommitted(job.prUrl ?? ""));
     } catch (error) {
       console.error("Could not publish the work on the issue", error);
       await this.endJob(job, comments.failed(errorMessage(error)));
