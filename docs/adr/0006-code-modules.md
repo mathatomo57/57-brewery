@@ -5,8 +5,8 @@ description: src を entry、factory、sandbox、github に分け、手順の順
 tags: [architecture]
 status: stable
 x-ai-factory-decided: "2026-12-30"
-x-ai-factory-implementation: planned
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+x-ai-factory-implementation: partial
+generated: { by: claude-code/claude-sonnet-5, at: "2026-12-30T14:59:28Z" }
 ---
 
 # 0006 コードを役割で 4 つに分ける
@@ -32,3 +32,4 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
 
 - レビュー役の AI などを足すときは、主に `src/factory/` に手順を追加すれば済む
 - 最初にフォルダだけを分け、動作は変えない。そのあとで [0005](0005-workflows-orchestrator.md) を実装する
+- `src/sandbox/sandbox.ts` は実行の進行も担当しているため、[0005](0005-workflows-orchestrator.md) を実装するまで `src/sandbox/` は `src/factory/` に依存する

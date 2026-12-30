@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isDependencyFile, isObjectId, parseRawDiff } from "../src/changes";
+import { isDependencyFile, isObjectId, parseRawDiff } from "../src/sandbox/changes";
 
 const none = "0".repeat(40);
 const blob = "a".repeat(40);

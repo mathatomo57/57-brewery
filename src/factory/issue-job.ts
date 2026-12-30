@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { callGitHub } from "./github-api";
+import { callGitHub } from "../github/github-api";
 import { createToken, quote } from "./publish";
 
 export type IssueRequest = {

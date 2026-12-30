@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChangedFile } from "./changes";
+import type { ChangedFile } from "../sandbox/changes";
 import { callGitHub } from "./github-api";
 
 const GitObject = z.object({ sha: z.string() });

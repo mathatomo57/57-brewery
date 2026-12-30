@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { createPullRequest, parseRepository } from "../src/github";
+import { createPullRequest, parseRepository } from "../src/github/github";
 
 afterEach(() => {
 	vi.restoreAllMocks();
