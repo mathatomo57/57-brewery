@@ -232,10 +232,6 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     if (job?.phase === "starting" || job?.phase === "publishing") {
-      if (this.container.running) {
-        await this.container.destroy();
-      }
-
       return this.endJob(job, comments.interrupted);
     }
 
@@ -397,6 +393,14 @@ export class AgentSandbox extends DurableObject<Env> {
     // When the changes are lost, the next run needs the same approval.
     if (text !== comments.changesLost) {
       this.ctx.storage.kv.delete(approvalKey);
+    }
+
+    // Nothing reads the container after this, and a running container costs
+    // money. If this fails, the inactivity timeout stops it.
+    if (this.container.running) {
+      await this.container.destroy().catch((error: unknown) => {
+        console.error("Could not stop the container", error);
+      });
     }
 
     await this.comment(job, text);

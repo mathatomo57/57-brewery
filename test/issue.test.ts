@@ -3,7 +3,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { IssueJob } from "../src/issue-job";
-import { approvalKey, jobKey } from "../src/sandbox";
+import { approvalKey, jobKey, taskDeadlineKey } from "../src/sandbox";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";
@@ -67,6 +67,10 @@ const sandboxFor = (issue: number) => exports.AgentSandbox.getByName(`issue-${is
 
 function stored<T>(issue: number, key: string): Promise<T | undefined> {
 	return runInDurableObject(sandboxFor(issue), (_instance, state) => state.storage.kv.get<T>(key));
+}
+
+function isRunning(issue: number): Promise<boolean | undefined> {
+	return runInDurableObject(sandboxFor(issue), (_instance, state) => state.container?.running);
 }
 
 async function waitForPhase(issue: number, phase: IssueJob["phase"]): Promise<void> {
@@ -224,11 +228,13 @@ describe("work on an issue", () => {
 		expect(comments(1)).toHaveLength(2);
 		expect(comments(1)[1]).toContain("package.json");
 		expect(pullRequests()).toHaveLength(0);
+		expect(await isRunning(1)).toBe(true);
 		expect(await (await label(1, { delivery: "delivery-1" })).text()).toBe("ignored");
 
 		await label(1, { label: "allow-deps" });
 		await waitForPhase(1, "done");
 		await vi.waitFor(() => expect(comments(1)).toHaveLength(3));
+		expect(await isRunning(1)).toBe(false);
 		expect(pullRequests()).toHaveLength(1);
 		expect(pullRequests()[0].title).toBe("挨拶を追加する");
 		expect(pullRequests()[0].body).toContain("Closes #1\n\n```text\nDone @someone\n```");
@@ -250,13 +256,15 @@ describe("work on an issue", () => {
 		await waitForPhase(3, "working");
 		await finishTask(3, "true", true);
 		await waitForPhase(3, "done");
-		expect(comments(3).at(-1)).toContain("作業に失敗しました");
+		await vi.waitFor(() => expect(comments(3).at(-1)).toContain("作業に失敗しました"));
+		expect(await isRunning(3)).toBe(false);
 
 		await label(3);
 		await waitForPhase(3, "working");
 		await finishTask(3, "true");
 		await waitForPhase(3, "done");
-		expect(comments(3).at(-1)).toContain("ファイルの変更がなかった");
+		await vi.waitFor(() => expect(comments(3).at(-1)).toContain("ファイルの変更がなかった"));
+		expect(await isRunning(3)).toBe(false);
 		expect(pullRequests()).toHaveLength(0);
 	}, 60_000);
 
@@ -270,6 +278,18 @@ describe("work on an issue", () => {
 		await waitForPhase(4, "done");
 		await vi.waitFor(() => expect(comments(4).at(-1)).toContain("変更が消えた"));
 		expect(await stored(4, approvalKey)).toBe(true);
+	}, 60_000);
+
+	it("stops the container when the time limit is reached", async () => {
+		await label(6);
+		await waitForPhase(6, "working");
+		await runInDurableObject(sandboxFor(6), (_instance, state) => {
+			state.storage.kv.put(taskDeadlineKey, Date.now() - 1);
+		});
+		await runDurableObjectAlarm(sandboxFor(6));
+		await waitForPhase(6, "done");
+		await vi.waitFor(() => expect(comments(6).at(-1)).toContain("stopped after 30 minutes"));
+		expect(await isRunning(6)).toBe(false);
 	}, 60_000);
 
 	it("reports work that was interrupted and does not repeat it", async () => {
@@ -286,7 +306,7 @@ describe("work on an issue", () => {
 		});
 		await runDurableObjectAlarm(sandboxFor(5));
 		await waitForPhase(5, "done");
-		expect(comments(5)).toHaveLength(1);
+		await vi.waitFor(() => expect(comments(5)).toHaveLength(1));
 		expect(comments(5)[0]).toContain("途中で中断しました");
 		expect(pullRequests()).toHaveLength(0);
 	});
