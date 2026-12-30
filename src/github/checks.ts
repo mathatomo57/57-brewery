@@ -11,13 +11,13 @@ export type FailedStep = { name: string; log: string };
 const logLimit = 20_000;
 
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z /;
-const ansiEscape = /\u001b\[[0-9;]*[a-zA-Z]/g;
+const ansiEscape = new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;]*[a-zA-Z]`, "g");
 
 function cleanLog(text: string): string {
 	const lines = text
 		.replace(/^\uFEFF/, "")
 		.split("\n")
-		.map((line) => line.replace(timestamp, "").replace(ansiEscape, ""));
+		.map((line) => line.replace(timestamp, "").replaceAll(ansiEscape, ""));
 	return lines.join("\n").slice(-logLimit);
 }
 
@@ -47,10 +47,15 @@ async function readStepLog(
 	}
 
 	if (!location.startsWith("https:")) {
-		throw new GitHubError(`Refused to follow a non-https redirect to ${location}`);
+		throw new GitHubError(`Refused a redirect without https for the log of step ${stepNumber}`);
 	}
 
 	const log = await fetch(location);
+
+	if (!log.ok) {
+		throw new GitHubError(`Could not download the log of step ${stepNumber}: ${log.status}`);
+	}
+
 	return cleanLog(await log.text());
 }
 

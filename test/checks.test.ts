@@ -102,6 +102,26 @@ describe("readFailedSteps", () => {
 		await expect(readFailedSteps("secret-token", "owner/repo", 123)).rejects.toThrow();
 	});
 
+	it("fails when the log cannot be downloaded", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			const request = new Request(input, init);
+
+			if (request.url === jobsUrl) {
+				return Response.json({
+					jobs: [{ id: 1, steps: [{ name: "test", number: 2, conclusion: "failure" }] }],
+				});
+			}
+
+			if (request.url === logsUrl(1, 2)) {
+				return Response.redirect("https://objects.example/1-2", 302);
+			}
+
+			return new Response("expired", { status: 403 });
+		});
+
+		await expect(readFailedSteps("secret-token", "owner/repo", 123)).rejects.toThrow("403");
+	});
+
 	it("removes the leading timestamp and ANSI escape sequences from each line", async () => {
 		vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 			const request = new Request(input, init);
