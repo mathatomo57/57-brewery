@@ -1,0 +1,14 @@
+---
+okf_version: "0.3"
+title: ai-factory-sandbox の設計
+description: Issue から PR を自動で作るシステムの用語と設計上の決定。コードを変える前に読む。
+---
+
+# 概要
+
+* [用語集](glossary.md) - 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
+* [文書の書き方](writing-knowledge.md) - ADR や用語を OKF v0.3 の形式で追加、変更、廃止する手順。
+
+# 決定
+
+* [ADR](adr/index.md) - 設計で決めたことと、その理由。

@@ -1,0 +1,9 @@
+# ADR
+
+* [0001 鍵は Worker だけが持ち、PR も Worker が作る](0001-worker-opens-pull-requests.md) - コンテナには本物の鍵を渡さず、変更の読み取りと PR の作成は Worker が行う。
+* [0002 GitHub の認証に GitHub App を使う](0002-github-app.md) - 個人のアクセストークンをやめ、権限と対象を絞った 1 時間のトークンを GitHub App で発行する。
+* [0003 コンテナの通信は許可したものだけを通す](0003-outbound-allowlist.md) - コンテナから通信できる相手を AI Gateway、GitHub の clone、npm のダウンロードに限る。
+* [0004 依存関係の変更には承認を求める](0004-dependency-approval.md) - package.json や lock ファイルが変わったら、オーナーが承認するまで PR を作らない。
+* [0005 進行役を Cloudflare Workflows に移す](0005-workflows-orchestrator.md) - 実行の手順は Workflows が進め、変更は R2 に保存し、AgentSandbox は作業場の操作に専念する。
+* [0006 コードを役割で 4 つに分ける](0006-code-modules.md) - src を entry、factory、sandbox、github に分け、手順の順番は factory だけが知る。
+* [0007 費用に上限を設ける](0007-cost-limits.md) - Claude の利用料、タスクの時間、自動修正の回数、コンテナの起動時間に上限を設ける。

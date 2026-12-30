@@ -1,0 +1,34 @@
+---
+type: Architecture Decision
+title: "0006 コードを役割で 4 つに分ける"
+description: src を entry、factory、sandbox、github に分け、手順の順番は factory だけが知る。
+tags: [architecture]
+status: stable
+x-ai-factory-decided: "2026-12-30"
+x-ai-factory-implementation: planned
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+---
+
+# 0006 コードを役割で 4 つに分ける
+
+## 背景
+
+`src/` の直下にすべてのファイルがあり、どこがどこに依存してよいかが決まっていません。`sandbox.ts` は約 750 行あります。
+
+## 決定
+
+| フォルダ | 担当 | 知らないこと |
+|---|---|---|
+| `src/entry/` | API、Webhook、認証 | 実行の手順 |
+| `src/factory/` | 実行の手順、承認や回数の決まり | コンテナと GitHub API の詳細 |
+| `src/sandbox/` | コンテナ、Claude Code の起動、変更の取り出し、通信の制限 | Issue と PR |
+| `src/github/` | GitHub App の認証、PR とコメントの作成 | コンテナ |
+
+手順の順番を知っているのは `src/factory/` だけにします。
+
+例外として `src/sandbox/` の通信の制限は clone 用のトークンを発行するために `src/github/` の認証を使います。
+
+## 結果
+
+- レビュー役の AI などを足すときは、主に `src/factory/` に手順を追加すれば済む
+- 最初にフォルダだけを分け、動作は変えない。そのあとで [0005](0005-workflows-orchestrator.md) を実装する
