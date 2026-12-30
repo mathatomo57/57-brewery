@@ -35,11 +35,22 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function send(url: string, method = "GET"): Promise<Response> {
-	return exports.Outbound.fetch(new Request(url, { method }));
+function send(url: string, method = "GET", headers?: HeadersInit): Promise<Response> {
+	return exports.Outbound.fetch(new Request(url, { method, headers }));
 }
 
 describe("Outbound", () => {
+	it.each(["GET", "HEAD"])("downloads from npm with %s and without credentials", async (method) => {
+		const headers = { authorization: "Bearer npm-token", cookie: "session=1" };
+		const response = await send("https://registry.npmjs.org/is-number", method, headers);
+		expect(response.status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect(sent[0].headers.has("authorization")).toBe(false);
+		expect(sent[0].headers.has("cookie")).toBe(false);
+		expect(sent[0].redirect).toBe("manual");
+		expect(minted).toHaveLength(0);
+	});
+
 	it.each([
 		["GET", `${repository}${discovery}`],
 		["POST", `${repository}/git-upload-pack`],
@@ -72,6 +83,12 @@ describe("Outbound", () => {
 		["GET", "https://github.com/test-owner/test-repo/settings"],
 		["GET", `${repository}${discovery}&service=git-receive-pack`],
 		["GET", "https://api.github.com/repos/test-owner/test-repo"],
+		["PUT", "https://registry.npmjs.org/some-package"],
+		["POST", "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk"],
+		["DELETE", "https://registry.npmjs.org/some-package"],
+		["GET", "http://registry.npmjs.org/is-number"],
+		["GET", "https://registry.npmjs.org.example.com/is-number"],
+		["GET", "https://www.npmjs.com/package/is-number"],
 		["GET", `https://github.com.example.com/test-owner/test-repo.git${discovery}`],
 		["GET", `http://github.com/test-owner/test-repo.git${discovery}`],
 	])("blocks %s %s", async (method, url) => {
