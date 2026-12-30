@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { createInstallationToken } from "./github-app";
 
 const gatewayHost = "gateway.ai.cloudflare.com";
 
@@ -50,7 +51,20 @@ export class Outbound extends WorkerEntrypoint<Env> {
     const repository = `${this.env.GITHUB_REPOSITORY}.git`.toLowerCase();
 
     if (match[1].toLowerCase() === repository) {
-      headers.set("authorization", `Basic ${btoa(`x-access-token:${this.env.GITHUB_TOKEN}`)}`);
+      try {
+        const token = await createInstallationToken(
+          {
+            clientId: this.env.GITHUB_APP_CLIENT_ID,
+            privateKey: this.env.GITHUB_APP_PRIVATE_KEY,
+          },
+          this.env.GITHUB_REPOSITORY,
+          { contents: "read" },
+        );
+        headers.set("authorization", `Basic ${btoa(`x-access-token:${token}`)}`);
+      } catch (error) {
+        console.error("Could not get a GitHub token", error);
+        return new Response("The Worker could not authenticate with GitHub\n", { status: 502 });
+      }
     }
 
     // Do not follow redirects, because they could carry the token elsewhere.

@@ -1,5 +1,9 @@
+import { generateKeyPairSync } from "node:crypto";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vite-plus";
+
+// A new key for each run, so that no key is in the repository
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
 export default defineConfig({
 	plugins: [
@@ -11,7 +15,10 @@ export default defineConfig({
 					API_TOKEN: "test-api-token",
 					AI_GATEWAY_TOKEN: "test-gateway-token",
 					GITHUB_REPOSITORY: "test-owner/test-repo",
-					GITHUB_TOKEN: "test-github-token",
+					GITHUB_APP_CLIENT_ID: "test-client-id",
+					GITHUB_APP_PRIVATE_KEY: privateKey
+						.export({ type: "pkcs8", format: "der" })
+						.toString("base64"),
 				},
 			},
 		}),

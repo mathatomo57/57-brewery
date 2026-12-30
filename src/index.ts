@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { createPullRequest, GitHubError, parseRepository } from "./github";
+import { createPullRequest, parseRepository } from "./github";
+import { GitHubError } from "./github-api";
+import { createInstallationToken } from "./github-app";
 
 export { Outbound } from "./outbound";
 export { AgentSandbox } from "./sandbox";
@@ -153,8 +155,14 @@ export default {
 					return new Response("There are no changes", { status: 409 });
 				}
 
+				// The only place that asks for write access
+				const token = await createInstallationToken(
+					{ clientId: env.GITHUB_APP_CLIENT_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY },
+					env.GITHUB_REPOSITORY,
+					{ contents: "write", pull_requests: "write" },
+				);
 				const pullRequest = await createPullRequest({
-					token: env.GITHUB_TOKEN,
+					token,
 					repository: env.GITHUB_REPOSITORY,
 					baseBranch: checkout.branch,
 					baseCommit: checkout.commit,
