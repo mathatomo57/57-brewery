@@ -520,7 +520,7 @@ export class AgentSandbox extends DurableObject<Env> {
     }
   }
 
-  private agentCommand(prompt: string): string[] {
+  private agentCommand(prompt: string): Array<string> {
     return [
       "claude",
       "--print",
@@ -555,7 +555,7 @@ export class AgentSandbox extends DurableObject<Env> {
     // Set up each new container, and a running container
     // after this Durable Object restarts.
     if (this.setup === undefined || !this.container.running) {
-      this.setup = this.setUpSandbox().catch((error) => {
+      this.setup = this.setUpSandbox().catch((error: unknown) => {
         this.setup = undefined;
         throw error;
       });
@@ -630,10 +630,10 @@ export class AgentSandbox extends DurableObject<Env> {
     const events = await this.files.readFile(eventsPath);
 
     for await (const line of readLines(events.body)) {
-      const parsed = ResultEvent.safeParse(parseJson(line));
+      const parsed = parseResultEvent(line);
 
-      if (parsed.success) {
-        result = parsed.data;
+      if (parsed !== undefined) {
+        result = parsed;
       }
     }
 
@@ -701,7 +701,7 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   private async run(
-    command: string[],
+    command: Array<string>,
     cwd: string,
     env: Record<string, string>,
   ): Promise<CommandResult> {
@@ -721,9 +721,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function parseJson(line: string): unknown {
+function parseResultEvent(line: string): z.infer<typeof ResultEvent> | undefined {
   try {
-    return JSON.parse(line);
+    return ResultEvent.safeParse(JSON.parse(line)).data;
   } catch {
     return undefined;
   }
