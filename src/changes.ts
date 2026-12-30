@@ -1,0 +1,69 @@
+export type FileMode = "100644" | "100755" | "120000";
+
+export type ChangedPath =
+	| { path: string; deleted: true }
+	| { path: string; deleted: false; mode: FileMode; blob: string };
+
+export type ChangedFile =
+	| { path: string; deleted: true }
+	| { path: string; deleted: false; mode: FileMode; content: Uint8Array };
+
+const rawEntry = /^:\d{6} (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([AMDT])$/;
+
+// Git names objects with SHA-1 (40 digits) or SHA-256 (64 digits), depending
+// on the repository.
+export function isObjectId(value: string): boolean {
+	return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+}
+
+function isFileMode(mode: string): mode is FileMode {
+	return mode === "100644" || mode === "100755" || mode === "120000";
+}
+
+function isSafePath(path: string): boolean {
+	// The decoder replaces bytes that are not UTF-8 with U+FFFD.
+	return (
+		!path.includes("\uFFFD") &&
+		path
+			.split("/")
+			.every((part) => part !== "" && part !== "." && part !== ".." && !/^\.git$/i.test(part))
+	);
+}
+
+// Parses `git diff --raw -z --no-renames --no-abbrev`. The output comes from
+// the sandbox, so anything unexpected is an error.
+export function parseRawDiff(output: string): Array<ChangedPath> {
+	const fields = output.split("\0");
+
+	if (fields.pop() !== "" || fields.length % 2 !== 0) {
+		throw new Error("Git returned an incomplete list of changes");
+	}
+
+	const changes: Array<ChangedPath> = [];
+
+	for (let index = 0; index < fields.length; index += 2) {
+		const path = fields[index + 1];
+		const match = rawEntry.exec(fields[index]);
+
+		if (!match || !isSafePath(path)) {
+			throw new Error(`Unsupported change: ${path}`);
+		}
+
+		const [, mode, previous, blob, status] = match;
+
+		if (!isObjectId(previous) || !isObjectId(blob)) {
+			throw new Error(`Unsupported object ID: ${path}`);
+		}
+
+		if (status === "D") {
+			changes.push({ path, deleted: true });
+		} else if (isFileMode(mode)) {
+			changes.push({ path, deleted: false, mode, blob });
+		} else {
+			// For example, a submodule
+			throw new Error(`Unsupported file mode ${mode}: ${path}`);
+		}
+	}
+
+	return changes;
+}

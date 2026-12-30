@@ -1,0 +1,59 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
+
+const gatewayHost = "gateway.ai.cloudflare.com";
+
+export class Outbound extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const gatewayPath = `/v1/${this.env.AI_GATEWAY_ACCOUNT_ID}/${this.env.AI_GATEWAY_ID}`;
+
+    if (url.protocol !== "https:") {
+      return new Response(`${url.hostname} is reachable only over HTTPS\n`, {
+        status: 403,
+      });
+    }
+
+    if (
+      url.hostname === gatewayHost &&
+      (url.pathname === gatewayPath || url.pathname.startsWith(`${gatewayPath}/`))
+    ) {
+      const headers = new Headers(request.headers);
+      headers.delete("x-api-key");
+      headers.set("cf-aig-authorization", `Bearer ${this.env.AI_GATEWAY_TOKEN}`);
+      return fetch(new Request(request, { headers }));
+    }
+
+    if (url.hostname === "github.com") {
+      return this.readRepository(request, url);
+    }
+
+    return new Response(`${url.hostname} is not reachable from this sandbox\n`, { status: 403 });
+  }
+
+  // Allows only the two requests that Git sends to clone or fetch. A push
+  // uses git-receive-pack, so the sandbox cannot write to GitHub.
+  private async readRepository(request: Request, url: URL): Promise<Response> {
+    const match =
+      request.method === "GET" && url.search === "?service=git-upload-pack"
+        ? /^\/([^/]+\/[^/]+)\/info\/refs$/.exec(url.pathname)
+        : request.method === "POST" && url.search === ""
+          ? /^\/([^/]+\/[^/]+)\/git-upload-pack$/.exec(url.pathname)
+          : null;
+
+    if (!match) {
+      return new Response("This sandbox can only clone and fetch from github.com\n", {
+        status: 403,
+      });
+    }
+
+    const headers = new Headers(request.headers);
+    const repository = `${this.env.GITHUB_REPOSITORY}.git`.toLowerCase();
+
+    if (match[1].toLowerCase() === repository) {
+      headers.set("authorization", `Basic ${btoa(`x-access-token:${this.env.GITHUB_TOKEN}`)}`);
+    }
+
+    // Do not follow redirects, because they could carry the token elsewhere.
+    return fetch(new Request(request, { headers, redirect: "manual" }));
+  }
+}

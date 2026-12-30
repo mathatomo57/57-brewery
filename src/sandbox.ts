@@ -1,0 +1,469 @@
+import { Files, SandboxFileError } from "@cloudflare/sandbox";
+import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
+import { isObjectId, parseRawDiff } from "./changes";
+import type { ChangedFile } from "./changes";
+
+const repositoryDirectory = "/workspace/repo";
+const taskDirectory = "/workspace/task";
+const eventsPath = `${taskDirectory}/stdout.log`;
+const stderrPath = `${taskDirectory}/stderr.log`;
+const exitCodePath = `${taskDirectory}/exit-code`;
+const pidPath = `${taskDirectory}/pid`;
+const inactivityTimeout = 30 * 60 * 1000;
+const taskCheckInterval = 60 * 1000;
+const taskKey = "task";
+const checkoutKey = "checkout";
+const maxChangedFiles = 100;
+const maxChangedBytes = 5 * 1024 * 1024;
+
+const caPath = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+// The CA alone replaces the system trust store. This works because
+// Outbound intercepts every HTTPS request from the container.
+const trustEnv = {
+  NODE_EXTRA_CA_CERTS: caPath,
+  GIT_SSL_CAINFO: caPath,
+  CURL_CA_BUNDLE: caPath,
+  SSL_CERT_FILE: caPath,
+};
+
+// Runs the command in its own process group. Records its process ID when
+// it starts and its exit code when it ends.
+const taskScript = `dir=$1; shift
+setsid sh -c 'echo "$$ $(cat /proc/sys/kernel/random/boot_id)" >"$0/pid"; exec "$@"' \\
+	"$dir" "$@" >"$dir/stdout.log" 2>"$dir/stderr.log"
+echo "$?" >"$dir/exit-code.tmp" && mv "$dir/exit-code.tmp" "$dir/exit-code"`;
+
+// Succeeds while the process in the file runs and started in this instance.
+const taskRunningScript = `read -r pid boot <"$1" &&
+	[ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] &&
+	kill -0 "$pid"`;
+
+const ResultEvent = z.object({
+  type: z.literal("result"),
+  subtype: z.string(),
+  is_error: z.boolean(),
+  result: z.string().optional(),
+});
+
+export type TaskStatus =
+  | { state: "none" }
+  | { state: "running" }
+  | { state: "lost" }
+  | { state: "succeeded"; result: string }
+  | { state: "failed"; error: string };
+
+export type CommandResult = {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+};
+
+// Recorded right after the clone, before Claude Code can change the repository.
+export type Checkout = {
+  repository: string;
+  branch: string;
+  commit: string;
+};
+
+export type Changes =
+  | { state: "no-repository" }
+  | { state: "busy" }
+  | { state: "rejected"; error: string }
+  | { state: "ready"; checkout: Checkout; files: Array<ChangedFile> };
+
+export class AgentSandbox extends DurableObject<Env> {
+  private readonly container: Container;
+  private readonly files: Files;
+  private setup: Promise<void> | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+
+    const container = ctx.container;
+
+    if (!container) {
+      throw new Error("No container is configured");
+    }
+
+    this.container = container;
+    this.files = new Files(container);
+
+    if (container.running) {
+      void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(inactivityTimeout));
+    }
+  }
+
+  async cloneRepository(repository: string, ref: string | undefined): Promise<CommandResult> {
+    await this.startSandbox();
+    const branch = ref === undefined ? [] : ["--branch", ref];
+
+    const result = await this.run(
+      [
+        "git",
+        "clone",
+        "--depth",
+        "1",
+        ...branch,
+        "--",
+        `https://github.com/${repository}.git`,
+        repositoryDirectory,
+      ],
+      "/workspace",
+      trustEnv,
+    );
+
+    if (result.exitCode === 0) {
+      const head = await this.run(
+        ["git", "rev-parse", "HEAD", "--abbrev-ref", "HEAD"],
+        repositoryDirectory,
+        {},
+      );
+      const [commit, branchName] = head.stdout.trim().split("\n");
+
+      // An empty repository has no commit to compare with, so Git fails.
+      if (head.exitCode === 0) {
+        if (!isObjectId(commit)) {
+          throw new Error(`Git returned an unexpected commit: ${commit}`);
+        }
+
+        const checkout: Checkout = { repository, branch: branchName, commit };
+        this.ctx.storage.kv.put(checkoutKey, checkout);
+      }
+    }
+
+    return result;
+  }
+
+  startTask(prompt: string): Promise<"started" | "busy"> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      await this.startSandbox();
+
+      if ((await this.taskStatus()).state === "running") {
+        return "busy";
+      }
+
+      await this.files.remove(taskDirectory, { recursive: true, force: true });
+      await this.files.mkdir(taskDirectory);
+
+      await this.container.exec(
+        ["/bin/sh", "-c", taskScript, "agent", taskDirectory, ...this.agentCommand(prompt)],
+        {
+          cwd: repositoryDirectory,
+          env: { ...trustEnv, ...this.agentEnv() },
+          stdout: "ignore",
+          stderr: "ignore",
+        },
+      );
+
+      this.ctx.storage.kv.put(taskKey, "started");
+      await this.ctx.storage.setAlarm(Date.now() + taskCheckInterval);
+      return "started";
+    });
+  }
+
+  async alarm(): Promise<void> {
+    if (!this.container.running) {
+      return;
+    }
+
+    if ((await this.taskStatus()).state === "running") {
+      await this.ctx.storage.setAlarm(Date.now() + taskCheckInterval);
+      return;
+    }
+
+    this.ctx.storage.kv.delete(taskKey);
+  }
+
+  async readTask(): Promise<TaskStatus> {
+    if (!this.container.running) {
+      return this.ctx.storage.kv.get(taskKey) === undefined ? { state: "none" } : { state: "lost" };
+    }
+
+    return this.taskStatus();
+  }
+
+  async readDiff(): Promise<CommandResult> {
+    await this.startSandbox();
+
+    // Compare with the cloned commit, so that commits by Claude Code show up.
+    const base = this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit ?? "HEAD";
+
+    return this.run(
+      ["/bin/sh", "-c", 'git add --intent-to-add . && git diff "$1"', "diff", base],
+      repositoryDirectory,
+      {},
+    );
+  }
+
+  async collectChanges(): Promise<Changes> {
+    const checkout = this.ctx.storage.kv.get<Checkout>(checkoutKey);
+
+    if (!this.container.running || checkout === undefined) {
+      return { state: "no-repository" };
+    }
+
+    await this.startSandbox();
+
+    if ((await this.taskStatus()).state === "running") {
+      return { state: "busy" };
+    }
+
+    const diff = await this.run(
+      [
+        "/bin/sh",
+        "-c",
+        'git add --all && git diff --cached --raw -z --no-renames --no-abbrev "$1"',
+        "diff",
+        checkout.commit,
+      ],
+      repositoryDirectory,
+      {},
+    );
+
+    if (diff.exitCode !== 0) {
+      return { state: "rejected", error: diff.stderr.slice(-2000) };
+    }
+
+    try {
+      const paths = parseRawDiff(diff.stdout);
+
+      if (paths.length > maxChangedFiles) {
+        throw new Error(`More than ${maxChangedFiles} files changed`);
+      }
+
+      const files: Array<ChangedFile> = [];
+      let remaining = maxChangedBytes;
+
+      for (const change of paths) {
+        if (change.deleted) {
+          files.push(change);
+          continue;
+        }
+
+        // One at a time, to stop at the size limit.
+        const content = await this.readBlob(change.blob, remaining);
+        remaining -= content.byteLength;
+        files.push({ path: change.path, deleted: false, mode: change.mode, content });
+      }
+
+      return { state: "ready", checkout, files };
+    } catch (error) {
+      return { state: "rejected", error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private agentCommand(prompt: string): string[] {
+    return [
+      "claude",
+      "--print",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--dangerously-skip-permissions",
+      "--no-session-persistence",
+      "--model",
+      this.env.MODEL,
+      "--",
+      prompt,
+    ];
+  }
+
+  private agentEnv(): Record<string, string> {
+    return {
+      ANTHROPIC_BASE_URL: `https://gateway.ai.cloudflare.com/v1/${this.env.AI_GATEWAY_ACCOUNT_ID}/${this.env.AI_GATEWAY_ID}/anthropic`,
+      ANTHROPIC_API_KEY: "provided-by-worker",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      IS_SANDBOX: "1",
+    };
+  }
+
+  private async startSandbox(): Promise<void> {
+    // Set up each new container, and a running container
+    // after this Durable Object restarts.
+    if (this.setup === undefined || !this.container.running) {
+      this.setup = this.setUpSandbox().catch((error) => {
+        this.setup = undefined;
+        throw error;
+      });
+    }
+
+    await this.setup;
+  }
+
+  private async setUpSandbox(): Promise<void> {
+    if (!this.container.running) {
+      this.ctx.storage.kv.delete(taskKey);
+      this.ctx.storage.kv.delete(checkoutKey);
+      this.container.start({
+        image: this.container.images.agent,
+        instance: "standard-1",
+        enableInternet: false,
+      });
+    }
+
+    try {
+      await this.container.interceptAllOutboundHttp(this.ctx.exports.Outbound);
+      await this.container.interceptOutboundHttps("*", this.ctx.exports.Outbound);
+      await this.container.setInactivityTimeout(inactivityTimeout);
+    } catch (error) {
+      // The next request starts a new container.
+      await this.container.destroy();
+      throw error;
+    }
+  }
+
+  private async taskStatus(): Promise<TaskStatus> {
+    const exitCode = await this.readOptionalText(exitCodePath);
+
+    if (exitCode !== undefined) {
+      return this.outcome(Number.parseInt(exitCode, 10));
+    }
+
+    const pid = await this.readOptionalText(pidPath);
+
+    if (pid === undefined) {
+      // The task writes its process ID right after it starts.
+      return this.ctx.storage.kv.get(taskKey) === undefined
+        ? { state: "none" }
+        : { state: "running" };
+    }
+
+    const probe = await this.run(["/bin/sh", "-c", taskRunningScript, "probe", pidPath], "/", {});
+
+    if (probe.exitCode === 0) {
+      return { state: "running" };
+    }
+
+    // The task can finish after the first read, so read the exit code
+    // again.
+    const lateExitCode = await this.readOptionalText(exitCodePath);
+
+    if (lateExitCode !== undefined) {
+      return this.outcome(Number.parseInt(lateExitCode, 10));
+    }
+
+    return { state: "lost" };
+  }
+
+  private async outcome(exitCode: number): Promise<TaskStatus> {
+    let result: z.infer<typeof ResultEvent> | undefined;
+    const events = await this.files.readFile(eventsPath);
+
+    for await (const line of readLines(events.body)) {
+      const parsed = ResultEvent.safeParse(parseJson(line));
+
+      if (parsed.success) {
+        result = parsed.data;
+      }
+    }
+
+    if (result === undefined) {
+      const stderr = (await this.readOptionalText(stderrPath)) ?? "";
+      return {
+        state: "failed",
+        error: `claude exited with ${exitCode}: ${stderr.slice(-2000)}`,
+      };
+    }
+
+    if (result.is_error) {
+      return { state: "failed", error: result.result ?? result.subtype };
+    }
+
+    return { state: "succeeded", result: result.result ?? "" };
+  }
+
+  private async readOptionalText(path: string): Promise<string | undefined> {
+    try {
+      return await (await this.files.readFile(path)).text();
+    } catch (error) {
+      if (SandboxFileError.is(error) && error.code === "ENOENT") {
+        return undefined;
+      }
+
+      throw error;
+    }
+  }
+
+  // Returns the exact bytes, because a file is not always text.
+  private async readBlob(blob: string, limit: number): Promise<Uint8Array> {
+    const process = await this.container.exec(["git", "cat-file", "blob", blob], {
+      cwd: repositoryDirectory,
+      stderr: "ignore",
+    });
+    const stdout: ReadableStream<Uint8Array> | null = process.stdout;
+    const chunks: Array<Uint8Array> = [];
+    let size = 0;
+
+    for await (const chunk of stdout ?? []) {
+      size += chunk.byteLength;
+
+      if (size > limit) {
+        process.kill();
+        throw new Error(`The changes are larger than ${maxChangedBytes} bytes`);
+      }
+
+      chunks.push(chunk);
+    }
+
+    if ((await process.exitCode) !== 0) {
+      throw new Error(`Git could not read ${blob}`);
+    }
+
+    const content = new Uint8Array(size);
+    let offset = 0;
+
+    for (const chunk of chunks) {
+      content.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    return content;
+  }
+
+  private async run(
+    command: string[],
+    cwd: string,
+    env: Record<string, string>,
+  ): Promise<CommandResult> {
+    const process = await this.container.exec(command, { cwd, env });
+    const output = await process.output();
+    const decoder = new TextDecoder();
+
+    return {
+      exitCode: output.exitCode,
+      stdout: decoder.decode(output.stdout),
+      stderr: decoder.decode(output.stderr),
+    };
+  }
+}
+
+function parseJson(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
+
+async function* readLines(body: ReadableStream<Uint8Array> | null): AsyncGenerator<string> {
+  if (body === null) {
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffered = "";
+
+  for await (const chunk of body) {
+    buffered += decoder.decode(chunk, { stream: true });
+    const lines = buffered.split("\n");
+    buffered = lines.pop() ?? "";
+    yield* lines;
+  }
+
+  buffered += decoder.decode();
+
+  if (buffered !== "") {
+    yield buffered;
+  }
+}
