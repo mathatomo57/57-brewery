@@ -39,7 +39,7 @@ export const comments = {
 	noChanges: (result: string) =>
 		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}\n\n${retryHint}`,
 	needsApproval: (paths: Array<string>) =>
-		`依存関係のファイルが変わっているため、PRの作成を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ、\`allow-deps\` ラベルを付けてください。30分ほどたつと変更は消えます。その場合は、\`agent\` ラベルも付け直してください。`,
+		`依存関係のファイルが変わっているため、PRの作成を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。30分ほどたつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
 	changesLost: `コンテナが停止し、変更が消えたため、PRを作成できませんでした。${retryHint}`,
 	interrupted: `処理が途中で中断しました。PRが作成されていないかを確認してください。${retryHint}`,
 	failed: (reason: string) => `作業に失敗しました。\n\n${quote(reason)}\n\n${retryHint}`,
