@@ -1,0 +1,112 @@
+import { z } from "zod";
+
+const startLabel = "agent";
+const approvalLabel = "allow-deps";
+const maxPayloadBytes = 1024 * 1024;
+
+const LabelEvent = z.object({
+	action: z.enum(["labeled", "unlabeled"]),
+	label: z.object({ name: z.string() }),
+	issue: z.object({
+		number: z.number().int().positive(),
+		title: z.string(),
+		body: z.string().nullable(),
+		state: z.string(),
+		pull_request: z.unknown().optional(),
+	}),
+	repository: z.object({ full_name: z.string() }),
+	sender: z.object({ id: z.number(), type: z.string() }),
+});
+
+async function hasValidSignature(
+	payload: ArrayBuffer,
+	signature: string | null,
+	secret: string,
+): Promise<boolean> {
+	const match = /^sha256=([0-9a-f]{64})$/.exec(signature ?? "");
+
+	// Without the first check, a missing secret would accept a predictable
+	// signature.
+	if (!secret || !match) {
+		return false;
+	}
+
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["verify"],
+	);
+	// Compares in constant time
+	return crypto.subtle.verify("HMAC", key, Uint8Array.fromHex(match[1]), payload);
+}
+
+function parseLabelEvent(payload: ArrayBuffer): z.infer<typeof LabelEvent> | undefined {
+	try {
+		return LabelEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
+	} catch {
+		return undefined;
+	}
+}
+
+// GitHub expects a response within 10 seconds, so this only records the work.
+// The Durable Object does it in its alarm.
+export async function handleWebhook(
+	request: Request,
+	env: Env,
+	ctx: ExecutionContext,
+): Promise<Response> {
+	if (request.method !== "POST") {
+		return new Response("Method not allowed", { status: 405 });
+	}
+
+	if (Number(request.headers.get("content-length") ?? 0) > maxPayloadBytes) {
+		return new Response("Payload too large", { status: 413 });
+	}
+
+	const payload = await request.arrayBuffer();
+	const signature = request.headers.get("x-hub-signature-256");
+
+	if (!(await hasValidSignature(payload, signature, env.GITHUB_WEBHOOK_SECRET))) {
+		return new Response("Unauthorized", { status: 401 });
+	}
+
+	const delivery = request.headers.get("x-github-delivery");
+	const event =
+		request.headers.get("x-github-event") === "issues" ? parseLabelEvent(payload) : undefined;
+
+	// The text of the issue becomes the prompt, so only the owner can start
+	// work. The app is also installed on other repositories.
+	if (
+		!event ||
+		!delivery ||
+		event.sender.type !== "User" ||
+		String(event.sender.id) !== env.GITHUB_OWNER_ID ||
+		event.repository.full_name.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase() ||
+		event.issue.state !== "open" ||
+		event.issue.pull_request
+	) {
+		return new Response("Ignored");
+	}
+
+	const { action, issue, label } = event;
+	const sandbox = ctx.exports.AgentSandbox.getByName(`issue-${issue.number}`);
+
+	if (label.name === approvalLabel) {
+		await sandbox.approveDependencies(action === "labeled");
+		return new Response("Recorded", { status: 202 });
+	}
+
+	if (label.name === startLabel && action === "labeled") {
+		const state = await sandbox.startIssue({
+			issue: issue.number,
+			title: issue.title,
+			body: issue.body ?? "",
+			delivery,
+		});
+		return new Response(state, { status: 202 });
+	}
+
+	return new Response("Ignored");
+}

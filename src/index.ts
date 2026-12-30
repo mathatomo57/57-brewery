@@ -1,15 +1,14 @@
 import { z } from "zod";
-import { createPullRequest, parseRepository } from "./github";
+import { parseRepository } from "./github";
 import { GitHubError } from "./github-api";
-import { createInstallationToken } from "./github-app";
+import { openPullRequest } from "./publish";
+import { maxPromptBytes } from "./sandbox";
+import { handleWebhook } from "./webhook";
 
 export { Outbound } from "./outbound";
 export { AgentSandbox } from "./sandbox";
 
 const sandboxName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-// Linux rejects a command argument of 128 KiB or more, including its NUL byte.
-const maxPromptBytes = 128 * 1024 - 1;
 
 const RepositoryRequest = z.object({
 	url: z.url({ protocol: /^https$/, hostname: /^github\.com$/ }),
@@ -19,6 +18,7 @@ const RepositoryRequest = z.object({
 const PullRequestRequest = z.object({
 	title: z.string().trim().min(1).max(256),
 	body: z.string().max(60_000).default(""),
+	allowDependencyChanges: z.boolean().default(false),
 });
 
 async function isAuthorized(request: Request, token: string): Promise<boolean> {
@@ -39,6 +39,11 @@ async function isAuthorized(request: Request, token: string): Promise<boolean> {
 
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		// GitHub signs its requests instead of sending the API token.
+		if (new URL(request.url).pathname === "/github/webhook") {
+			return handleWebhook(request, env, ctx);
+		}
+
 		if (!(await isAuthorized(request, env.API_TOKEN))) {
 			return new Response("Unauthorized", {
 				status: 401,
@@ -139,39 +144,30 @@ export default {
 					return new Response(changes.error, { status: 422 });
 				}
 
-				const { checkout, files } = changes;
+				const result = await openPullRequest(env, changes, {
+					title: body.data.title,
+					body: body.data.body,
+					branch: `agent/${name}-${crypto.randomUUID().slice(0, 8)}`,
+					allowDependencyChanges: body.data.allowDependencyChanges,
+				});
 
-				if (checkout.repository.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase()) {
-					return new Response(`Pull requests are limited to ${env.GITHUB_REPOSITORY}`, {
-						status: 403,
-					});
+				if (result.state === "refused") {
+					return new Response(result.reason, { status: result.status });
 				}
 
-				if (checkout.branch === "HEAD") {
-					return new Response("Clone a branch, not a tag", { status: 409 });
-				}
-
-				if (files.length === 0) {
+				if (result.state === "no-changes") {
 					return new Response("There are no changes", { status: 409 });
 				}
 
-				// The only place that asks for write access
-				const token = await createInstallationToken(
-					{ clientId: env.GITHUB_APP_CLIENT_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY },
-					env.GITHUB_REPOSITORY,
-					{ contents: "write", pull_requests: "write" },
-				);
-				const pullRequest = await createPullRequest({
-					token,
-					repository: env.GITHUB_REPOSITORY,
-					baseBranch: checkout.branch,
-					baseCommit: checkout.commit,
-					branch: `agent/${name}-${crypto.randomUUID().slice(0, 8)}`,
-					title: body.data.title,
-					body: body.data.body,
-					files,
-				});
-				return Response.json(pullRequest, { status: 201 });
+				if (result.state === "needs-approval") {
+					return new Response(
+						`These changes affect dependencies: ${result.paths.join(", ")}\nTo allow them, send "allowDependencyChanges": true`,
+						{ status: 409 },
+					);
+				}
+
+				const { url: pullRequestUrl, number, branch } = result;
+				return Response.json({ url: pullRequestUrl, number, branch }, { status: 201 });
 			}
 
 			return new Response("Method not allowed", { status: 405 });
