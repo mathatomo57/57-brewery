@@ -8,6 +8,27 @@ export type ChangedFile =
 	| { path: string; deleted: true }
 	| { path: string; deleted: false; mode: FileMode; content: Uint8Array };
 
+const dependencyFiles = new Set([
+	".npmrc",
+	".pnpmfile.cjs",
+	".yarnrc",
+	".yarnrc.yml",
+	"bun.lock",
+	"bun.lockb",
+	"bunfig.toml",
+	"npm-shrinkwrap.json",
+	"package-lock.json",
+	"package.json",
+	"pnpm-lock.yaml",
+	"pnpm-workspace.yaml",
+	"yarn.lock",
+]);
+
+// Files that decide which packages run on other computers
+export function isDependencyFile(path: string): boolean {
+	return dependencyFiles.has(path.slice(path.lastIndexOf("/") + 1).toLowerCase());
+}
+
 const rawEntry = /^:\d{6} (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([AMDT])$/;
 
 // Git names objects with SHA-1 (40 digits) or SHA-256 (64 digits), depending

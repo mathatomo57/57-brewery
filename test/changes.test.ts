@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isObjectId, parseRawDiff } from "../src/changes";
+import { isDependencyFile, isObjectId, parseRawDiff } from "../src/changes";
 
 const none = "0".repeat(40);
 const blob = "a".repeat(40);
@@ -67,4 +67,26 @@ describe("isObjectId", () => {
 	])("checks %s", (value, expected) => {
 		expect(isObjectId(value)).toBe(expected);
 	});
+});
+
+describe("isDependencyFile", () => {
+	it.each([
+		"package.json",
+		"apps/web/package.json",
+		"package-lock.json",
+		"pnpm-lock.yaml",
+		"yarn.lock",
+		"bun.lock",
+		".npmrc",
+		"Package.json",
+	])("finds %s", (path) => {
+		expect(isDependencyFile(path)).toBe(true);
+	});
+
+	it.each(["README.md", "src/package.json.ts", "package.json/notes.md", "my-package.json"])(
+		"ignores %s",
+		(path) => {
+			expect(isDependencyFile(path)).toBe(false);
+		},
+	);
 });

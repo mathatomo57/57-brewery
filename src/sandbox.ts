@@ -3,6 +3,10 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { isObjectId, parseRawDiff } from "./changes";
 import type { ChangedFile } from "./changes";
+import { buildPrompt, commentOnIssue, comments } from "./issue-job";
+import type { IssueJob, IssueRequest } from "./issue-job";
+import { openPullRequest, quote } from "./publish";
+import type { Checkout } from "./publish";
 
 const repositoryDirectory = "/workspace/repo";
 const taskDirectory = "/workspace/task";
@@ -17,6 +21,10 @@ const taskKey = "task";
 export const taskDeadlineKey = "task-deadline";
 const taskTimedOutKey = "task-timed-out";
 const checkoutKey = "checkout";
+export const jobKey = "issue-job";
+export const approvalKey = "dependencies-approved";
+// Linux rejects a command argument of 128 KiB or more, including its NUL byte.
+export const maxPromptBytes = 128 * 1024 - 1;
 const maxChangedFiles = 100;
 const maxChangedBytes = 5 * 1024 * 1024;
 
@@ -82,13 +90,6 @@ export type CommandResult = {
   exitCode: number;
   stdout: string;
   stderr: string;
-};
-
-// Recorded right after the clone, before Claude Code can change the repository.
-export type Checkout = {
-  repository: string;
-  branch: string;
-  commit: string;
 };
 
 export type Changes =
@@ -189,8 +190,64 @@ export class AgentSandbox extends DurableObject<Env> {
     });
   }
 
+  // Called for the label that starts work on an issue
+  async startIssue(request: IssueRequest): Promise<"started" | "ignored"> {
+    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
+
+    if (job && (job.delivery === request.delivery || !["done", "waiting"].includes(job.phase))) {
+      return "ignored";
+    }
+
+    const branch = `agent/issue-${request.issue}-${crypto.randomUUID().slice(0, 8)}`;
+    const next: IssueJob = { ...request, branch, phase: "queued" };
+    this.ctx.storage.kv.put(jobKey, next);
+    await this.ctx.storage.setAlarm(Date.now());
+    return "started";
+  }
+
+  // The approval holds for one pull request. It can come before the work starts.
+  async approveDependencies(approved: boolean): Promise<void> {
+    if (!approved) {
+      this.ctx.storage.kv.delete(approvalKey);
+      return;
+    }
+
+    this.ctx.storage.kv.put(approvalKey, true);
+
+    if (this.ctx.storage.kv.get<IssueJob>(jobKey)?.phase === "waiting") {
+      this.updateJob({ phase: "approved" });
+      await this.ctx.storage.setAlarm(Date.now());
+    }
+  }
+
   async alarm(): Promise<void> {
+    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
+
+    if (job?.phase === "queued") {
+      return this.startJob(job);
+    }
+
+    if (job?.phase === "approved") {
+      return this.publishJob(job);
+    }
+
+    if (job?.phase === "starting" || job?.phase === "publishing") {
+      if (this.container.running) {
+        await this.container.destroy();
+      }
+
+      return this.endJob(job, comments.interrupted);
+    }
+
+    await this.checkTask(job?.phase === "working" ? job : undefined);
+  }
+
+  private async checkTask(job: IssueJob | undefined): Promise<void> {
     if (!this.container.running) {
+      if (job) {
+        await this.finishJob(job);
+      }
+
       return;
     }
 
@@ -214,6 +271,155 @@ export class AgentSandbox extends DurableObject<Env> {
 
     this.ctx.storage.kv.delete(taskKey);
     this.ctx.storage.kv.delete(taskDeadlineKey);
+
+    if (job) {
+      await this.finishJob(job);
+    }
+  }
+
+  private updateJob(changes: Partial<IssueJob>): void {
+    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
+
+    if (job) {
+      this.ctx.storage.kv.put(jobKey, { ...job, ...changes });
+    }
+  }
+
+  private async startJob(job: IssueJob): Promise<void> {
+    this.updateJob({ phase: "starting" });
+
+    try {
+      const prompt = buildPrompt(job);
+
+      if (new TextEncoder().encode(prompt).byteLength > maxPromptBytes) {
+        throw new Error("The issue is too long");
+      }
+
+      // An earlier run can have left files.
+      if (this.container.running) {
+        await this.container.destroy();
+      }
+
+      await this.comment(job, comments.started);
+      const clone = await this.cloneRepository(this.env.GITHUB_REPOSITORY, undefined);
+
+      if (clone.exitCode !== 0) {
+        throw new Error(clone.stderr);
+      }
+
+      await this.startTask(prompt);
+      this.updateJob({ phase: "working" });
+    } catch (error) {
+      console.error("Could not start the work on the issue", error);
+      await this.endJob(job, comments.failed(errorMessage(error)));
+    }
+  }
+
+  private async finishJob(job: IssueJob): Promise<void> {
+    const status = await this.readTask().catch(
+      (error: unknown): TaskStatus => ({ state: "failed", error: errorMessage(error) }),
+    );
+
+    if (status.state === "succeeded") {
+      this.updateJob({ result: status.result });
+      return this.publishJob({ ...job, result: status.result });
+    }
+
+    await this.endJob(
+      job,
+      status.state === "failed" ? comments.failed(status.error) : comments.changesLost,
+    );
+  }
+
+  private async publishJob(job: IssueJob): Promise<void> {
+    this.updateJob({ phase: "publishing" });
+    const result = job.result ?? "";
+
+    try {
+      if (!this.container.running) {
+        return await this.endJob(job, comments.changesLost);
+      }
+
+      // Nothing can change the files between the approval and the pull request.
+      if (!(await this.stopProcesses())) {
+        throw new Error("Could not stop the processes in the sandbox");
+      }
+
+      const changes = await this.collectChanges();
+
+      if (changes.state === "no-repository") {
+        return await this.endJob(job, comments.changesLost);
+      }
+
+      if (changes.state !== "ready") {
+        throw new Error(changes.state === "rejected" ? changes.error : "A task is still running");
+      }
+
+      const published = await openPullRequest(this.env, changes, {
+        title: job.title.trim().slice(0, 256) || `Issue #${job.issue}`,
+        body: `Closes #${job.issue}\n\n${quote(result)}`,
+        branch: job.branch,
+        allowDependencyChanges: this.ctx.storage.kv.get(approvalKey) === true,
+      });
+
+      if (published.state === "needs-approval") {
+        // The approval can arrive while the changes are collected.
+        if (this.ctx.storage.kv.get(approvalKey) === true) {
+          this.updateJob({ phase: "approved" });
+          await this.ctx.storage.setAlarm(Date.now());
+          return;
+        }
+
+        this.updateJob({ phase: "waiting" });
+        await this.comment(job, comments.needsApproval(published.paths));
+        return;
+      }
+
+      if (published.state === "refused") {
+        throw new Error(published.reason);
+      }
+
+      await this.endJob(
+        job,
+        published.state === "opened"
+          ? comments.opened(published.url)
+          : comments.noChanges(result),
+      );
+    } catch (error) {
+      console.error("Could not publish the work on the issue", error);
+      await this.endJob(job, comments.failed(errorMessage(error)));
+    }
+  }
+
+  private async endJob(job: IssueJob, text: string): Promise<void> {
+    this.updateJob({ phase: "done" });
+
+    // When the changes are lost, the next run needs the same approval.
+    if (text !== comments.changesLost) {
+      this.ctx.storage.kv.delete(approvalKey);
+    }
+
+    await this.comment(job, text);
+  }
+
+  // A comment that fails must not repeat or stop the work.
+  private async comment(job: IssueJob, text: string): Promise<void> {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        await commentOnIssue(this.env, job.issue, text);
+        return;
+      } catch (error) {
+        console.error("Could not comment on the issue", error);
+        await scheduler.wait(attempt * 1000);
+      }
+    }
+  }
+
+  private async stopProcesses(): Promise<boolean> {
+    const stopped = await this.run(["/bin/sh", "-c", stopTaskScript], "/", {}).catch(
+      () => undefined,
+    );
+    return stopped?.exitCode === 0;
   }
 
   // Keeps the container, so that the changes up to this point can be read.
@@ -221,11 +427,8 @@ export class AgentSandbox extends DurableObject<Env> {
     // First, so that the task counts as failed even if the next step throws.
     this.ctx.storage.kv.put(taskTimedOutKey, true);
     console.warn("The task reached the time limit");
-    const stopped = await this.run(["/bin/sh", "-c", stopTaskScript], "/", {}).catch(
-      () => undefined,
-    );
 
-    if (stopped?.exitCode !== 0) {
+    if (!(await this.stopProcesses())) {
       console.warn("Could not stop the task, so the container is stopped");
       await this.container.destroy();
     }
@@ -309,7 +512,7 @@ export class AgentSandbox extends DurableObject<Env> {
 
       return { state: "ready", checkout, files };
     } catch (error) {
-      return { state: "rejected", error: error instanceof Error ? error.message : String(error) };
+      return { state: "rejected", error: errorMessage(error) };
     }
   }
 
@@ -508,6 +711,10 @@ export class AgentSandbox extends DurableObject<Env> {
       stderr: decoder.decode(output.stderr),
     };
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function parseJson(line: string): unknown {
