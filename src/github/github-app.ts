@@ -11,6 +11,7 @@ export type GitHubApp = {
 };
 
 export type Permissions = {
+	actions?: "read";
 	contents?: "read" | "write";
 	issues?: "write";
 	pull_requests?: "write";
