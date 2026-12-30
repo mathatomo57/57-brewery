@@ -6,7 +6,7 @@ tags: [cost]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: partial
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+generated: { by: claude-code/claude-sonnet-5, at: "2026-12-30T16:00:00Z" }
 sources:
   - id: pr-5
     resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/5
@@ -33,7 +33,7 @@ sources:
 |---|---|---|
 | Claude の利用料 | 1 日 10 ドル（AI Gateway の設定） | 実装済み |
 | タスクの時間 | 30 分 | 実装済み |
-| 1 つの依頼に対する自動修正 | 2 回 | 未実装 |
+| 1 つの依頼に対する自動修正 | 2 回 | [実装済み](0009-fix-failed-checks.md) |
 | 1 日の実行回数 | 未定 | 未実装 |
 | Issue からの実行が終わったコンテナ | すぐに止める | 実装済み |
 | 承認待ちのコンテナ | 変更を保存したらすぐに止める | 未実装。現在は 30 分使われないと止まる |

@@ -1,6 +1,6 @@
 import { isDependencyFile } from "../sandbox/changes";
 import type { ChangedFile } from "../sandbox/changes";
-import { createPullRequest } from "../github/github";
+import { addCommit, createPullRequest } from "../github/github";
 import { createInstallationToken } from "../github/github-app";
 import type { Permissions } from "../github/github-app";
 
@@ -12,7 +12,13 @@ export type Checkout = {
 };
 
 export type PublishResult =
-	| { state: "opened"; url: string; number: number; branch: string }
+	| { state: "opened"; url: string; number: number; branch: string; commit: string }
+	| { state: "refused"; status: 403 | 409; reason: string }
+	| { state: "no-changes" }
+	| { state: "needs-approval"; paths: Array<string> };
+
+export type CommitResult =
+	| { state: "committed"; commit: string }
 	| { state: "refused"; status: 403 | 409; reason: string }
 	| { state: "no-changes" }
 	| { state: "needs-approval"; paths: Array<string> };
@@ -29,19 +35,26 @@ export function createToken(env: Env, permissions: Permissions): Promise<string>
 
 // Text from the sandbox goes to GitHub only as a code block. Links, images,
 // mentions, and keywords such as "closes" do not work there.
-export function quote(text: string): string {
-	const quoted = text.length > maxQuotedLength ? `${text.slice(0, maxQuotedLength)}…` : text;
+export function quote(text: string, maxLength = maxQuotedLength): string {
+	const quoted = text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 	const longestRun = Math.max(0, ...(quoted.match(/`+/g) ?? []).map((run) => run.length));
 	const fence = "`".repeat(Math.max(3, longestRun + 1));
 	return `${fence}text\n${quoted}\n${fence}`;
 }
 
-// Every pull request goes through these checks.
-export async function openPullRequest(
+type Validation =
+	| { state: "ok"; paths: Array<string> }
+	| { state: "refused"; status: 403 | 409; reason: string }
+	| { state: "no-changes" }
+	| { state: "needs-approval"; paths: Array<string> };
+
+// Shared by openPullRequest and addFixCommit, so that neither one can skip a check.
+function validate(
 	env: Env,
-	{ checkout, files }: { checkout: Checkout; files: Array<ChangedFile> },
-	options: { title: string; body: string; branch: string; allowDependencyChanges: boolean },
-): Promise<PublishResult> {
+	checkout: Checkout,
+	files: Array<ChangedFile>,
+	allowDependencyChanges: boolean,
+): Validation {
 	if (checkout.repository.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase()) {
 		return {
 			state: "refused",
@@ -58,18 +71,36 @@ export async function openPullRequest(
 		return { state: "no-changes" };
 	}
 
-	const paths = files.map(({ path }) => path).filter((path) => isDependencyFile(path));
+	const paths = files
+		.values()
+		.map(({ path }) => path)
+		.filter((path) => isDependencyFile(path))
+		.toArray();
 
-	if (paths.length > 0 && !options.allowDependencyChanges) {
+	if (paths.length > 0 && !allowDependencyChanges) {
 		return { state: "needs-approval", paths };
 	}
 
+	return { state: "ok", paths };
+}
+
+// Every pull request goes through these checks.
+export async function openPullRequest(
+	env: Env,
+	{ checkout, files }: { checkout: Checkout; files: Array<ChangedFile> },
+	options: { title: string; body: string; branch: string; allowDependencyChanges: boolean },
+): Promise<PublishResult> {
+	const validation = validate(env, checkout, files, options.allowDependencyChanges);
+
+	if (validation.state !== "ok") {
+		return validation;
+	}
+
 	const note =
-		paths.length > 0
-			? `\n\n依存関係のファイルを変更しています。\n\n${quote(paths.join("\n"))}`
+		validation.paths.length > 0
+			? `\n\n依存関係のファイルを変更しています。\n\n${quote(validation.paths.join("\n"))}`
 			: "";
 	const pullRequest = await createPullRequest({
-		// The only place that asks for write access to the code
 		token: await createToken(env, { contents: "write", pull_requests: "write" }),
 		repository: env.GITHUB_REPOSITORY,
 		baseBranch: checkout.branch,
@@ -80,4 +111,28 @@ export async function openPullRequest(
 		files,
 	});
 	return { state: "opened", ...pullRequest };
+}
+
+// Adds a fix to the branch of a pull request the factory already opened.
+// Goes through the same checks as openPullRequest.
+export async function addFixCommit(
+	env: Env,
+	{ checkout, files }: { checkout: Checkout; files: Array<ChangedFile> },
+	options: { message: string; allowDependencyChanges: boolean },
+): Promise<CommitResult> {
+	const validation = validate(env, checkout, files, options.allowDependencyChanges);
+
+	if (validation.state !== "ok") {
+		return validation;
+	}
+
+	const commit = await addCommit({
+		token: await createToken(env, { contents: "write" }),
+		repository: env.GITHUB_REPOSITORY,
+		baseCommit: checkout.commit,
+		branch: checkout.branch,
+		title: options.message,
+		files,
+	});
+	return { state: "committed", commit };
 }

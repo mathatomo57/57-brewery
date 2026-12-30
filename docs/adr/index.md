@@ -8,3 +8,4 @@
 * [0006 コードを役割で 4 つに分ける](0006-code-modules.md) - src を entry、factory、sandbox、github に分け、手順の順番は factory だけが知る。
 * [0007 費用に上限を設ける](0007-cost-limits.md) - Claude の利用料、タスクの時間、自動修正の回数、コンテナの起動時間に上限を設ける。
 * [0008 PR の検査は GitHub Actions で行い、ファクトリーには変更させない](0008-checks-outside-factory.md) - テスト、型チェック、lint は GitHub Actions で実行し、検査の設定は人が管理する。
+* [0009 検査に失敗した PR を 2 回まで自動で直す](0009-fix-failed-checks.md) - GitHub Actions の検査が失敗した PR を、同じブランチで直し、1 つの依頼につき 2 回までコミットを追加する。

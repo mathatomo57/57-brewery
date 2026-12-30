@@ -6,7 +6,7 @@ tags: [security, github]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+generated: { by: claude-code/claude-sonnet-5, at: "2026-12-30T16:00:00Z" }
 sources:
   - id: pr-4
     resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/4
@@ -27,6 +27,8 @@ GitHub App `akagawa-factory-employee` を使います。必要になるたびに
 |---|---|
 | clone | `contents: read` |
 | PR の作成 | `contents: write`、`pull_requests: write` |
+| 修正のコミット | `contents: write` |
+| 検査のログの取得 | `actions: read` |
 | Issue へのコメント | `issues: write` |
 
 ## 結果

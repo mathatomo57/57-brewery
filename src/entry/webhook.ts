@@ -3,6 +3,8 @@ import { z } from "zod";
 const startLabel = "agent";
 const approvalLabel = "allow-deps";
 const maxPayloadBytes = 1024 * 1024;
+const checkWorkflowPath = ".github/workflows/check.yml";
+const headBranch = /^agent\/issue-(\d+)-[0-9a-f]{8}$/;
 
 const LabelEvent = z.object({
 	action: z.enum(["labeled", "unlabeled"]),
@@ -16,6 +18,20 @@ const LabelEvent = z.object({
 	}),
 	repository: z.object({ full_name: z.string() }),
 	sender: z.object({ id: z.number(), type: z.string() }),
+});
+
+// The sender of this event is the App, not a user, so the owner is not checked.
+const WorkflowRunEvent = z.object({
+	action: z.string(),
+	workflow_run: z.object({
+		id: z.number(),
+		event: z.string(),
+		path: z.string(),
+		conclusion: z.string().nullable(),
+		head_branch: z.string(),
+		head_sha: z.string(),
+	}),
+	repository: z.object({ full_name: z.string() }),
 });
 
 async function hasValidSignature(
@@ -50,6 +66,14 @@ function parseLabelEvent(payload: ArrayBuffer): z.infer<typeof LabelEvent> | und
 	}
 }
 
+function parseWorkflowRunEvent(payload: ArrayBuffer): z.infer<typeof WorkflowRunEvent> | undefined {
+	try {
+		return WorkflowRunEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
+	} catch {
+		return undefined;
+	}
+}
+
 // GitHub expects a response within 10 seconds, so this only records the work.
 // The Durable Object does it in its alarm.
 export async function handleWebhook(
@@ -72,9 +96,35 @@ export async function handleWebhook(
 		return new Response("Unauthorized", { status: 401 });
 	}
 
+	const eventName = request.headers.get("x-github-event");
+
+	if (eventName === "workflow_run") {
+		const event = parseWorkflowRunEvent(payload);
+		const match = event ? headBranch.exec(event.workflow_run.head_branch) : null;
+
+		if (
+			!event ||
+			event.action !== "completed" ||
+			event.workflow_run.conclusion !== "failure" ||
+			event.workflow_run.event !== "pull_request" ||
+			event.workflow_run.path !== checkWorkflowPath ||
+			event.repository.full_name.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase() ||
+			!match
+		) {
+			return new Response("Ignored");
+		}
+
+		const sandbox = ctx.exports.AgentSandbox.getByName(`issue-${match[1]}`);
+		const state = await sandbox.startFix({
+			runId: event.workflow_run.id,
+			branch: event.workflow_run.head_branch,
+			commit: event.workflow_run.head_sha,
+		});
+		return new Response(state, { status: 202 });
+	}
+
 	const delivery = request.headers.get("x-github-delivery");
-	const event =
-		request.headers.get("x-github-event") === "issues" ? parseLabelEvent(payload) : undefined;
+	const event = eventName === "issues" ? parseLabelEvent(payload) : undefined;
 
 	// The text of the issue becomes the prompt, so only the owner can start
 	// work. The app is also installed on other repositories.
