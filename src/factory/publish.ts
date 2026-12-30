@@ -35,8 +35,8 @@ export function createToken(env: Env, permissions: Permissions): Promise<string>
 
 // Text from the sandbox goes to GitHub only as a code block. Links, images,
 // mentions, and keywords such as "closes" do not work there.
-export function quote(text: string): string {
-	const quoted = text.length > maxQuotedLength ? `${text.slice(0, maxQuotedLength)}…` : text;
+export function quote(text: string, maxLength = maxQuotedLength): string {
+	const quoted = text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 	const longestRun = Math.max(0, ...(quoted.match(/`+/g) ?? []).map((run) => run.length));
 	const fence = "`".repeat(Math.max(3, longestRun + 1));
 	return `${fence}text\n${quoted}\n${fence}`;
@@ -71,7 +71,11 @@ function validate(
 		return { state: "no-changes" };
 	}
 
-	const paths = files.map(({ path }) => path).filter((path) => isDependencyFile(path));
+	const paths = files
+		.values()
+		.map(({ path }) => path)
+		.filter((path) => isDependencyFile(path))
+		.toArray();
 
 	if (paths.length > 0 && !allowDependencyChanges) {
 		return { state: "needs-approval", paths };

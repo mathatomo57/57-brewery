@@ -352,6 +352,14 @@ export class AgentSandbox extends DurableObject<Env> {
         throw new Error(clone.stderr);
       }
 
+      // Someone can push to the pull request after its checks failed.
+      if (
+        job.kind === "fix" &&
+        this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit !== job.lastCommit
+      ) {
+        return await this.endJob(job, comments.branchMoved(job.prUrl ?? ""));
+      }
+
       await this.startTask(prompt);
       this.updateJob({ phase: "working" });
     } catch (error) {
@@ -404,7 +412,9 @@ export class AgentSandbox extends DurableObject<Env> {
       const published =
         job.kind === "fix"
           ? await addFixCommit(this.env, changes, {
-              message: `Fix checks for #${job.issue}\n\n${quote(result)}`,
+              // GitHub acts on keywords and mentions in a commit message, so it
+              // has no text from the sandbox.
+              message: `Fix checks for #${job.issue}`,
               allowDependencyChanges,
             })
           : await openPullRequest(this.env, changes, {
@@ -432,7 +442,12 @@ export class AgentSandbox extends DurableObject<Env> {
       }
 
       if (published.state === "no-changes") {
-        return await this.endJob(job, comments.noChanges(result));
+        return await this.endJob(
+          job,
+          job.kind === "fix"
+            ? comments.couldNotFix(job.prUrl ?? "", result)
+            : comments.noChanges(result),
+        );
       }
 
       if (published.state === "opened") {
@@ -441,7 +456,7 @@ export class AgentSandbox extends DurableObject<Env> {
       }
 
       this.updateJob({ lastCommit: published.commit });
-      await this.endJob(job, comments.fixCommitted(job.prUrl ?? ""));
+      await this.endJob(job, comments.fixCommitted(job.prUrl ?? "", result));
     } catch (error) {
       console.error("Could not publish the work on the issue", error);
       await this.endJob(job, comments.failed(errorMessage(error)));

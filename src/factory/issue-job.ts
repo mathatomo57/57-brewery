@@ -64,7 +64,7 @@ ${body}
 
 # Failed steps
 
-${current.map(({ name, log }) => `## ${name}\n\n${quote(log)}`).join("\n\n")}`;
+${current.map(({ name, log }) => `## ${name}\n\n${quote(log, Infinity)}`).join("\n\n")}`;
 
 	let current = steps;
 	const encoder = new TextEncoder();
@@ -102,12 +102,15 @@ export const comments = {
 	started: "作業を始めました。終わったら、このIssueにコメントします。",
 	fixStarted: "検査の失敗を直しています。終わったら、このIssueにコメントします。",
 	opened: (url: string) => `PRを作成しました: ${url}`,
-	fixCommitted: (url: string) => `修正を追加しました: ${url}`,
-	couldNotFix: (url: string) => `検査の失敗を自動では直せませんでした。${url} を確認してください。`,
+	fixCommitted: (url: string, result: string) => `修正を追加しました: ${url}\n\n${quote(result)}`,
+	couldNotFix: (url: string, result?: string) =>
+		`検査の失敗を自動では直せませんでした。PRを確認してください: ${url}${result === undefined ? "" : `\n\n${quote(result)}`}`,
+	branchMoved: (url: string) =>
+		`PRに新しいコミットがあるため、自動修正をやめました: ${url}`,
 	noChanges: (result: string) =>
 		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}\n\n${retryHint}`,
 	needsApproval: (paths: Array<string>) =>
-		`依存関係のファイルが変わっているため、変更の保存を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。30分ほどたつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
+		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。30分ほどたつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
 	changesLost: `コンテナが停止し、変更が消えたため、作業を続けられませんでした。${retryHint}`,
 	interrupted: `処理が途中で中断しました。PRの状態を確認してください。${retryHint}`,
 	failed: (reason: string) => `作業に失敗しました。\n\n${quote(reason)}\n\n${retryHint}`,

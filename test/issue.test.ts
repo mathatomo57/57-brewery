@@ -128,11 +128,25 @@ beforeEach(() => {
 			return realFetch(new Request(url, new Request(request, { headers })));
 		}
 
+		if (url.hostname === "logs.example") {
+			return new Response("lint failed");
+		}
+
 		if (url.hostname !== "api.github.com") {
 			throw new Error(`Unexpected request to ${url.hostname}`);
 		}
 
-		if (request.method === "POST") {
+		if (url.pathname.endsWith("/jobs")) {
+			return Response.json({
+				jobs: [{ id: 1, steps: [{ name: "Run lint", number: 7, conclusion: "failure" }] }],
+			});
+		}
+
+		if (url.pathname.endsWith("/logs")) {
+			return Response.redirect("https://logs.example/1", 302);
+		}
+
+		if (request.method !== "GET") {
 			const { title = "", body = "" } = Payload.parse(await request.json());
 			sent.push({ path: url.pathname, title, body });
 		}
@@ -249,7 +263,10 @@ async function workflowRun(options: WorkflowRunOptions = {}): Promise<Response> 
 	});
 }
 
-function jobFor(issue: number, overrides: Partial<IssueJob> & { branch: string }): IssueJob {
+function jobFor(
+	issue: number,
+	overrides: { branch: string; lastCommit: string; phase?: IssueJob["phase"] },
+): IssueJob {
 	return {
 		issue,
 		title: "タイトル",
@@ -260,7 +277,7 @@ function jobFor(issue: number, overrides: Partial<IssueJob> & { branch: string }
 		fixAttempts: 0,
 		prUrl: "https://github.com/test-owner/test-repo/pull/7",
 		...overrides,
-	} as IssueJob;
+	};
 }
 
 async function seedJob(issue: number, job: IssueJob): Promise<void> {
@@ -408,19 +425,22 @@ describe("work on an issue", () => {
 // octocat/Hello-World has no agent/issue-* branch, so these tests rewrite the
 // recorded run to its "test" branch and call AgentSandbox directly, instead
 // of going through the webhook (whose branch format it would not match).
-describe("fixing a failed check", () => {
-	async function moveToTestBranch(issue: number): Promise<void> {
-		await runInDurableObject(sandboxFor(issue), (_instance, state) => {
-			const job = state.storage.kv.get<IssueJob>(jobKey);
-			state.storage.kv.put(jobKey, { ...job, branch: "test", lastCommit: fixCommit } as IssueJob);
-		});
-	}
+async function moveToTestBranch(issue: number): Promise<void> {
+	await runInDurableObject(sandboxFor(issue), (_instance, state) => {
+		const job = state.storage.kv.get<IssueJob>(jobKey);
+		state.storage.kv.put(jobKey, { ...job, branch: "test", lastCommit: fixCommit });
+	});
+}
 
-	function startFix(issue: number, runId: number, commit: string): Promise<"started" | "ignored"> {
-		return runInDurableObject(sandboxFor(issue), (instance) =>
-			instance.startFix({ runId, branch: "test", commit }),
-		);
-	}
+function startFix(issue: number, runId: number, commit: string): Promise<"started" | "ignored"> {
+	return runInDurableObject(sandboxFor(issue), (instance) =>
+		instance.startFix({ runId, branch: "test", commit }),
+	);
+}
+
+const branchUpdates = () => sent.filter(({ path }) => path.endsWith("/git/refs/heads/test"));
+
+describe("fixing a failed check", () => {
 
 	it("fixes a failure in the container and commits to the same branch", async () => {
 		await label(7);
@@ -439,6 +459,7 @@ describe("fixing a failed check", () => {
 		expect(comments(7).at(-1)).toContain("修正を追加しました");
 		// A fix adds a commit; it does not open another pull request.
 		expect(pullRequests()).toHaveLength(1);
+		expect(branchUpdates()).toHaveLength(1);
 
 		const afterFirstFix = await stored<IssueJob>(7, jobKey);
 		expect(afterFirstFix?.fixAttempts).toBe(1);
@@ -446,8 +467,9 @@ describe("fixing a failed check", () => {
 		expect(afterFirstFix?.lastCommit).toBeDefined();
 		expect(afterFirstFix?.lastCommit).not.toBe(fixCommit);
 
-		// A second failure of the same, now updated, commit is fixed again.
-		expect(await startFix(7, 2, afterFirstFix?.lastCommit ?? "")).toBe("started");
+		// The fake GitHub does not move the branch, so record its real commit again.
+		await moveToTestBranch(7);
+		expect(await startFix(7, 2, fixCommit)).toBe("started");
 		await waitForPhase(7, "working");
 		await finishTask(7, "true", true);
 		await waitForPhase(7, "done");
@@ -456,7 +478,8 @@ describe("fixing a failed check", () => {
 		const afterSecondFix = await stored<IssueJob>(7, jobKey);
 		expect(afterSecondFix?.fixAttempts).toBe(2);
 		// The failed attempt did not commit, so the recorded commit is unchanged.
-		expect(afterSecondFix?.lastCommit).toBe(afterFirstFix?.lastCommit);
+		expect(afterSecondFix?.lastCommit).toBe(fixCommit);
+		expect(branchUpdates()).toHaveLength(1);
 
 		// A third failure of the same commit has reached the limit, so no task starts.
 		const before = comments(7).length;
@@ -464,6 +487,26 @@ describe("fixing a failed check", () => {
 		expect(await stored<IssueJob>(7, jobKey)).toEqual(afterSecondFix);
 		expect(comments(7)).toHaveLength(before + 1);
 		expect(comments(7).at(-1)).toContain("自動では直せませんでした");
+	}, 60_000);
+
+	it("says that it could not fix the checks when nothing changed", async () => {
+		await seedJob(9, jobFor(9, { branch: "test", lastCommit: fixCommit }));
+		expect(await startFix(9, 1, fixCommit)).toBe("started");
+		await waitForPhase(9, "working");
+		await finishTask(9, "true");
+		await waitForPhase(9, "done");
+		await vi.waitFor(() => expect(comments(9).at(-1)).toContain("自動では直せませんでした"));
+		expect(branchUpdates()).toHaveLength(0);
+	}, 60_000);
+
+	it("stops when someone pushed to the pull request after the failure", async () => {
+		const older = "a".repeat(40);
+		await seedJob(10, jobFor(10, { branch: "test", lastCommit: older }));
+		expect(await startFix(10, 1, older)).toBe("started");
+		await waitForPhase(10, "done");
+		await vi.waitFor(() => expect(comments(10).at(-1)).toContain("新しいコミットがある"));
+		expect(await isRunning(10)).toBe(false);
+		expect(branchUpdates()).toHaveLength(0);
 	}, 60_000);
 
 	it("waits for approval when a fix changes dependencies", async () => {
