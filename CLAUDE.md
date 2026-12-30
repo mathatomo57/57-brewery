@@ -24,5 +24,3 @@ GitHub の Issue にラベルを付けると、コンテナの中で Claude Code
 - 型の確認: `npm run typecheck`
 - lint: `npx vp lint`
 - テスト: `npx vp test run`。Docker が必要
-
-`src/sandbox/sandbox.ts` には以前からの lint の指摘が 4 件あります。
