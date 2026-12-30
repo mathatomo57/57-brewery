@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { parseRepository } from "./github";
-import { GitHubError } from "./github-api";
-import { openPullRequest } from "./publish";
-import { maxPromptBytes } from "./sandbox";
+import { parseRepository } from "../github/github";
+import { GitHubError } from "../github/github-api";
+import { openPullRequest } from "../factory/publish";
+import { maxPromptBytes } from "../sandbox/sandbox";
 import { handleWebhook } from "./webhook";
 
-export { Outbound } from "./outbound";
-export { AgentSandbox } from "./sandbox";
+export { Outbound } from "../sandbox/outbound";
+export { AgentSandbox } from "../sandbox/sandbox";
 
 const sandboxName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 

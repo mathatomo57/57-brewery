@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { createInstallationToken } from "./github-app";
+import { createInstallationToken } from "../github/github-app";
 
 const gatewayHost = "gateway.ai.cloudflare.com";
 

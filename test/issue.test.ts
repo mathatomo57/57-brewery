@@ -2,8 +2,8 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import type { IssueJob } from "../src/issue-job";
-import { approvalKey, jobKey, taskDeadlineKey } from "../src/sandbox";
+import type { IssueJob } from "../src/factory/issue-job";
+import { approvalKey, jobKey, taskDeadlineKey } from "../src/sandbox/sandbox";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";

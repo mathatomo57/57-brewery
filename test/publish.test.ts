@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { ChangedFile } from "../src/changes";
-import { openPullRequest, quote } from "../src/publish";
+import type { ChangedFile } from "../src/sandbox/changes";
+import { openPullRequest, quote } from "../src/factory/publish";
 
 const checkout = { repository: "test-owner/test-repo", branch: "main", commit: "c".repeat(40) };
 const readme: ChangedFile = { path: "README.md", deleted: true };

@@ -14,8 +14,8 @@ GitHub の Issue にラベルを付けると、コンテナの中で Claude Code
 
 - 本物の鍵やトークンをコンテナに渡さない
 - コンテナから通信できる相手を増やすときは ADR を書く
-- PR の作成は `src/publish.ts` の `openPullRequest` を通す。依存関係の確認を省かないため
-- Claude Code の出力を GitHub に書き込むときは `src/publish.ts` の `quote` を通す
+- PR の作成は `src/factory/publish.ts` の `openPullRequest` を通す。依存関係の確認を省かないため
+- Claude Code の出力を GitHub に書き込むときは `src/factory/publish.ts` の `quote` を通す
 - 依存関係の追加や更新は、依頼されたときだけ行う
 
 ## 確認のコマンド
@@ -24,4 +24,4 @@ GitHub の Issue にラベルを付けると、コンテナの中で Claude Code
 - lint: `npx vp lint`
 - テスト: `npx vp test run`。Docker が必要
 
-`src/sandbox.ts` には以前からの lint の指摘が 4 件あります。
+`src/sandbox/sandbox.ts` には以前からの lint の指摘が 4 件あります。

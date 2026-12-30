@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { createInstallationToken } from "../src/github-app";
+import { createInstallationToken } from "../src/github/github-app";
 
 const Claims = z.object({ iss: z.string(), iat: z.number(), exp: z.number() });
 const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };

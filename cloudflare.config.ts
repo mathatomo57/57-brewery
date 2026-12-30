@@ -1,5 +1,5 @@
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
-import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+import * as entrypoint from "./src/entry/index.ts" with { type: "cf-worker" };
 
 const agentSandbox = defineContainer({
   name: "sandbox-coding-agent-agentsandbox",

@@ -3,10 +3,10 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { isObjectId, parseRawDiff } from "./changes";
 import type { ChangedFile } from "./changes";
-import { buildPrompt, commentOnIssue, comments } from "./issue-job";
-import type { IssueJob, IssueRequest } from "./issue-job";
-import { openPullRequest, quote } from "./publish";
-import type { Checkout } from "./publish";
+import { buildPrompt, commentOnIssue, comments } from "../factory/issue-job";
+import type { IssueJob, IssueRequest } from "../factory/issue-job";
+import { openPullRequest, quote } from "../factory/publish";
+import type { Checkout } from "../factory/publish";
 
 const repositoryDirectory = "/workspace/repo";
 const taskDirectory = "/workspace/task";

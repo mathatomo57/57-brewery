@@ -1,7 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { taskDeadlineKey } from "../src/sandbox";
+import { taskDeadlineKey } from "../src/sandbox/sandbox";
 
 // These tests clone a small public repository into a real container.
 const realFetch = globalThis.fetch;

@@ -1,8 +1,8 @@
-import { isDependencyFile } from "./changes";
-import type { ChangedFile } from "./changes";
-import { createPullRequest } from "./github";
-import { createInstallationToken } from "./github-app";
-import type { Permissions } from "./github-app";
+import { isDependencyFile } from "../sandbox/changes";
+import type { ChangedFile } from "../sandbox/changes";
+import { createPullRequest } from "../github/github";
+import { createInstallationToken } from "../github/github-app";
+import type { Permissions } from "../github/github-app";
 
 // Recorded right after the clone, before Claude Code can change the repository.
 export type Checkout = {
