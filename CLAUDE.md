@@ -17,6 +17,7 @@ GitHub の Issue にラベルを付けると、コンテナの中で Claude Code
 - PR の作成は `src/factory/publish.ts` の `openPullRequest` を通す。依存関係の確認を省かないため
 - Claude Code の出力を GitHub に書き込むときは `src/factory/publish.ts` の `quote` を通す
 - 依存関係の追加や更新は、依頼されたときだけ行う
+- `.github/workflows/` は変更しない。変更が必要なら、内容を最後の報告に書く
 
 ## 確認のコマンド
 
