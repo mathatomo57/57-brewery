@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:09:01Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
 ---
 
 # 用語集
@@ -15,7 +15,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:09:01Z" }
 
 | 用語 | 意味 | コードでの名前 |
 |---|---|---|
-| 依頼 | 作業のきっかけになる Issue。ラベルを付けた時点のタイトルと本文を指示に使う | `IssueRequest` |
+| 依頼 | 作業のきっかけになる、オーナーが書いた Issue。ラベルを付けた時点のタイトルと本文を指示に使う | `IssueRequest` |
 | オーナー | 作業の開始と承認ができる、ただ 1 人の GitHub ユーザー | `GITHUB_OWNER_ID` |
 | 実行 | 1 つの依頼に対する 1 回分の作業。開始から報告まで | `IssueJob` |
 | 対象リポジトリ | ファクトリーが作業するリポジトリ。一覧にないリポジトリの通知は無視する | `GITHUB_REPOSITORIES` |

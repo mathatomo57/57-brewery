@@ -26,6 +26,7 @@ type EventOptions = {
 	label?: string;
 	action?: string;
 	sender?: { id: number; type: string };
+	author?: { id: number } | null;
 	repository?: string;
 	state?: string;
 	pullRequest?: boolean;
@@ -42,6 +43,7 @@ function payloadFor(issue: number, options: EventOptions): string {
 			title: "挨拶を追加する",
 			body: "日本語の本文 🎉",
 			state: options.state ?? "open",
+			user: options.author === undefined ? { id: 1001 } : options.author,
 			...(options.pullRequest ? { pull_request: {} } : null),
 		},
 		repository: { full_name: options.repository ?? "test-owner/test-repo" },
@@ -230,6 +232,9 @@ describe("webhook filter", { tags: ["container"] }, () => {
 	it.each<[string, EventOptions]>([
 		["another person", { sender: { id: 1002, type: "User" } }],
 		["a bot", { sender: { id: 1001, type: "Bot" } }],
+		["an issue from another person", { author: { id: 1002 } }],
+		["an issue from a deleted account", { author: null }],
+		["an approval on an issue from another person", { label: "allow-deps", author: { id: 1002 } }],
 		["another repository", { repository: "test-owner/other" }],
 		["a closed issue", { state: "closed" }],
 		["a pull request", { pullRequest: true }],

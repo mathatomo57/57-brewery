@@ -15,6 +15,7 @@ const LabelEvent = z.object({
 		title: z.string(),
 		body: z.string().nullable(),
 		state: z.string(),
+		user: z.object({ id: z.number() }).nullable(),
 		pull_request: z.unknown().optional(),
 	}),
 	repository: z.object({ full_name: z.string() }),
@@ -135,13 +136,15 @@ export async function handleWebhook(
 	const event = eventName === "issues" ? parseLabelEvent(payload) : undefined;
 	const repository = event && findRepository(env, event.repository.full_name);
 
-	// The text of the issue becomes the prompt, so only the owner can start
-	// work. The app is also installed on other repositories.
+	// The text of the issue becomes the prompt, so the owner must have both
+	// written the issue and added the label. Anyone can open an issue in a public
+	// repository. The app is also installed on other repositories.
 	if (
 		!event ||
 		!delivery ||
 		event.sender.type !== "User" ||
 		String(event.sender.id) !== env.GITHUB_OWNER_ID ||
+		String(event.issue.user?.id) !== env.GITHUB_OWNER_ID ||
 		!repository ||
 		event.issue.state !== "open" ||
 		event.issue.pull_request

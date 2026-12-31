@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:09:01Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
 ---
 
 # 画面で行う設定
@@ -65,7 +65,7 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 
 ## ラベル
 
-[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md) に合わせる。
+[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md)、[ADR 0012](adr/0012-owner-written-issues.md) に合わせる。どちらのラベルも、オーナーが書いた Issue でだけ有効になる。
 
 | ラベル | 意味 | 付けてよい人 |
 |---|---|---|
