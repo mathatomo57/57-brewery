@@ -61,7 +61,11 @@ function passDeadline(sandbox: Awaited<ReturnType<typeof startHangingTask>>): Pr
 	});
 }
 
-const stopped = { state: "failed", error: "The task was stopped after 30 minutes" };
+const stopped = {
+	state: "failed",
+	error: "The task was stopped after 30 minutes",
+	deniedOperations: [],
+};
 // Claude Code hangs, and "detached" is a command in a session of its own. State Z
 // is a process that has ended but is still listed.
 const countClaude = "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(claude[^)]*) [^ZX]' || true";
