@@ -24,3 +24,8 @@ GitHub の Issue にラベルを付けると、コンテナの中で Claude Code
 - 型の確認: `npm run typecheck`
 - lint: `npx vp lint`
 - テスト: `npx vp test run`。Docker が必要
+- Docker がない環境のテスト: `npm run test:no-docker`。`container` タグの付いたテストを除いて実行する
+
+`node_modules` がなければ、先に `npm install --no-package-lock` を実行してください。
+
+`AgentSandbox` を呼び出すテストを追加するときは、`container` タグを付けてください。Docker がないと失敗するためです。

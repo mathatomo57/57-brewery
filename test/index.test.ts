@@ -113,7 +113,7 @@ describe("POST /sandboxes/:name/pr", () => {
 		expect(response.status).toBe(400);
 	});
 
-	it("responds with 409 before a clone", async () => {
+	it("responds with 409 before a clone", { tags: ["container"] }, async () => {
 		const response = await send("/sandboxes/agent-1/pr", {
 			method: "POST",
 			body: '{"title": "Title"}',

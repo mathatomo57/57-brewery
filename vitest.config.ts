@@ -6,9 +6,19 @@ import { defineConfig } from "vite-plus";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
 export default defineConfig({
+	test: {
+		tags: [
+			{
+				name: "container",
+				description: "Reaches AgentSandbox, which needs a container and so Docker",
+			},
+		],
+	},
 	plugins: [
 		cloudflareTest({
 			config: true,
+			// `npm run test:no-docker` sets this, because the factory has no Docker
+			containers: !process.env.NO_DOCKER,
 			// Fixed values, so that the tests do not depend on local secrets
 			miniflare: {
 				bindings: {
