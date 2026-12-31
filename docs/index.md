@@ -8,6 +8,7 @@ description: Issue から PR を自動で作るシステムの用語と設計上
 
 * [用語集](glossary.md) - 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 * [文書の書き方](writing-knowledge.md) - ADR や用語を OKF v0.3 の形式で追加、変更、廃止する手順。
+* [画面で行う設定](setup.md) - Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 
 # 決定
 
