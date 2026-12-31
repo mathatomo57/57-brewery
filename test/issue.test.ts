@@ -8,6 +8,7 @@ import {
 	approvalDeadlineKey,
 	approvalKey,
 	jobKey,
+	pendingCommentKey,
 	savedChangesKey,
 	taskDeadlineKey,
 } from "../src/sandbox/sandbox";
@@ -21,6 +22,8 @@ const sent: Array<{ path: string; title: string; body: string }> = [];
 // The content sent to create a blob, so a test can check that binary content
 // survives being saved and read back.
 const blobContents: Array<string> = [];
+// While "hold", a request for a comment does not get a response.
+let commentRequests: "answer" | "hold" | "fail" = "answer";
 
 type EventOptions = {
 	label?: string;
@@ -133,6 +136,7 @@ const pullRequests = () => sent.filter(({ path }) => path.endsWith("/pulls"));
 beforeEach(() => {
 	sent.length = 0;
 	blobContents.length = 0;
+	commentRequests = "answer";
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
 		const url = new URL(request.url);
@@ -177,6 +181,16 @@ beforeEach(() => {
 
 			if (url.pathname.endsWith("/git/blobs")) {
 				blobContents.push(BlobPayload.parse(json).content);
+			}
+
+			if (url.pathname.endsWith("/comments")) {
+				while (commentRequests === "hold") {
+					await scheduler.wait(20);
+				}
+
+				if (commentRequests === "fail") {
+					return new Response("error", { status: 500 });
+				}
 			}
 		}
 
@@ -265,6 +279,7 @@ type WorkflowRunOptions = {
 	event?: string;
 	path?: string;
 	repository?: string;
+	headRepository?: { full_name: string } | null;
 	headBranch?: string;
 	headSha?: string;
 };
@@ -281,6 +296,10 @@ function workflowRunPayloadFor(options: WorkflowRunOptions): string {
 			conclusion: options.conclusion === undefined ? "failure" : options.conclusion,
 			head_branch: options.headBranch ?? "agent/issue-930-abcdef12",
 			head_sha: options.headSha ?? fixCommit,
+			head_repository:
+				options.headRepository === undefined
+					? { full_name: options.repository ?? "test-owner/test-repo" }
+					: options.headRepository,
 		},
 		repository: { full_name: options.repository ?? "test-owner/test-repo" },
 	});
@@ -324,6 +343,8 @@ describe("workflow_run webhook filter", () => {
 		["another triggering event", { event: "push" }],
 		["another workflow file", { path: ".github/workflows/other.yml" }],
 		["another repository", { repository: "test-owner/other" }],
+		["a pull request from a fork", { headRepository: { full_name: "someone/test-repo" } }],
+		["a pull request from a deleted fork", { headRepository: null }],
 		["a branch that is not an agent branch", { headBranch: "main" }],
 		["a branch with a short hex suffix", { headBranch: "agent/issue-930-abcdef1" }],
 	])("ignores %s before reaching the sandbox", async (_description, options) => {
@@ -580,6 +601,112 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		await vi.waitFor(() => expect(comments(5)).toHaveLength(1));
 		expect(comments(5)[0]).toContain("途中で中断しました");
 		expect(pullRequests()).toHaveLength(0);
+	});
+});
+
+const alarmOf = (issue: number) =>
+	runInDurableObject(sandboxFor(issue), (_instance, state) => state.storage.getAlarm());
+
+// These tests start from the state that a restart leaves, or hold the request
+// for a comment and look at what a restart at that moment would leave.
+describe("comments across a restart", { tags: ["container"] }, () => {
+	const base = { branch: "agent/issue-1-aaaaaaaa", lastCommit: fixCommit };
+	const changes = (path: string) => ({
+		checkout: { repository: "test-owner/test-repo", branch: "main", commit: fixCommit },
+		files: [{ path, deleted: false, mode: "100644", content: new Uint8Array([10]) }],
+	});
+
+	async function seed(
+		issue: number,
+		phase: IssueJob["phase"],
+		values: Record<string, string | number | boolean | ReturnType<typeof changes>>,
+	): Promise<void> {
+		await runInDurableObject(sandboxFor(issue), async (_instance, state) => {
+			state.storage.kv.put(jobKey, jobFor(issue, { ...base, phase }));
+			for (const [key, value] of Object.entries(values)) {
+				state.storage.kv.put(key, value);
+			}
+			await state.storage.setAlarm(Date.now());
+		});
+	}
+
+	it("sends the saved result once", async () => {
+		await seed(20, "done", { [pendingCommentKey]: "結果" });
+		await vi.waitFor(async () => expect(await stored(20, pendingCommentKey)).toBeUndefined());
+		await runDurableObjectAlarm(sandboxFor(20));
+		expect(comments(20)).toEqual(["結果"]);
+	});
+
+	it("sends the saved request for approval and keeps the deadline", async () => {
+		const deadline = Date.now() + 60 * 60 * 1000;
+		await seed(21, "waiting", {
+			[pendingCommentKey]: "承認の依頼",
+			[approvalDeadlineKey]: deadline,
+		});
+		await vi.waitFor(async () => expect(await alarmOf(21)).toBe(deadline));
+		expect(comments(21)).toEqual(["承認の依頼"]);
+		expect((await stored<IssueJob>(21, jobKey))?.phase).toBe("waiting");
+	});
+
+	it("sends the saved result and then starts the next run", async () => {
+		await seed(22, "queued", { [pendingCommentKey]: "前の結果" });
+		await waitForPhase(22, "working");
+		expect(comments(22)[0]).toBe("前の結果");
+		expect(comments(22)[1]).toContain("作業を始めました");
+	}, 60_000);
+
+	it("sends the saved request for approval and then opens the pull request", async () => {
+		await seed(23, "approved", {
+			[pendingCommentKey]: "承認の依頼",
+			[approvalKey]: true,
+			[savedChangesKey]: changes("package.json"),
+		});
+		await vi.waitFor(() => expect(comments(23)).toHaveLength(2));
+		expect(comments(23)[0]).toBe("承認の依頼");
+		expect(comments(23)[1]).toContain("PRを作成しました");
+		expect(pullRequests()).toHaveLength(1);
+	});
+
+	it("gives up after three failures", async () => {
+		commentRequests = "fail";
+		await seed(24, "done", { [pendingCommentKey]: "結果" });
+		await vi.waitFor(async () => expect(await stored(24, pendingCommentKey)).toBeUndefined(), {
+			timeout: 15_000,
+			interval: 200,
+		});
+		expect(comments(24)).toHaveLength(3);
+	}, 20_000);
+
+	it.each([
+		{ issue: 25, path: "new.txt", phase: "done", text: "PRを作成しました" },
+		{ issue: 26, path: "package.json", phase: "waiting", text: "package.json" },
+	])("saves the comment and an alarm together with $phase", async ({ issue, path, phase, text }) => {
+		commentRequests = "hold";
+		await seed(issue, "approved", { [savedChangesKey]: changes(path) });
+		await vi.waitFor(() => expect(comments(issue)).toHaveLength(1));
+		expect((await stored<IssueJob>(issue, jobKey))?.phase).toBe(phase);
+		expect(await stored(issue, pendingCommentKey)).toContain(text);
+		const alarm = await alarmOf(issue);
+		expect(alarm).not.toBeNull();
+		expect(alarm).toBeLessThanOrEqual(Date.now());
+
+		commentRequests = "answer";
+		await vi.waitFor(async () => expect(await stored(issue, pendingCommentKey)).toBeUndefined());
+		expect(comments(issue)).toHaveLength(1);
+	});
+
+	it("acts on an approval that arrives while the saved comment is sent", async () => {
+		commentRequests = "hold";
+		await seed(27, "waiting", {
+			[pendingCommentKey]: "承認の依頼",
+			[approvalDeadlineKey]: Date.now() + 60 * 60 * 1000,
+			[savedChangesKey]: changes("package.json"),
+		});
+		await vi.waitFor(() => expect(comments(27)).toHaveLength(1));
+		await label(27, { label: "allow-deps" });
+		commentRequests = "answer";
+		await vi.waitFor(() => expect(pullRequests()).toHaveLength(1));
+		await waitForPhase(27, "done");
 	});
 });
 

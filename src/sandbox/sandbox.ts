@@ -38,6 +38,8 @@ export const jobKey = "issue-job";
 export const approvalKey = "dependencies-approved";
 export const savedChangesKey = "saved-changes";
 export const approvalDeadlineKey = "approval-deadline";
+// The text of a comment that is not known to have been sent
+export const pendingCommentKey = "pending-comment";
 const approvalTimeLimit = 7 * 24 * 60 * 60 * 1000;
 // Linux rejects a command argument of 128 KiB or more, including its NUL byte.
 export const maxPromptBytes = 128 * 1024 - 1;
@@ -300,6 +302,8 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    // Before the job is read, because a label can change it during the request.
+    await this.sendPendingComment();
     const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
 
     if (job?.phase === "queued") {
@@ -311,11 +315,11 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     if (job?.phase === "waiting") {
-      return this.checkApprovalDeadline(job);
+      return this.checkApprovalDeadline();
     }
 
     if (job?.phase === "starting" || job?.phase === "publishing") {
-      return this.endJob(job, comments.interrupted);
+      return this.endJob(comments.interrupted);
     }
 
     await this.checkTask(job?.phase === "working" ? job : undefined);
@@ -323,7 +327,7 @@ export class AgentSandbox extends DurableObject<Env> {
 
   // The deadline is re-checked instead of trusted, in case the alarm ever
   // fires before it. Without a deadline, there are no saved changes to keep.
-  private async checkApprovalDeadline(job: IssueJob): Promise<void> {
+  private async checkApprovalDeadline(): Promise<void> {
     const deadline = this.ctx.storage.kv.get<number>(approvalDeadlineKey) ?? 0;
 
     if (Date.now() < deadline) {
@@ -331,7 +335,7 @@ export class AgentSandbox extends DurableObject<Env> {
       return;
     }
 
-    await this.endJob(job, comments.approvalExpired);
+    await this.endJob(comments.approvalExpired);
   }
 
   private async checkTask(job: IssueJob | undefined): Promise<void> {
@@ -408,14 +412,14 @@ export class AgentSandbox extends DurableObject<Env> {
         job.kind === "fix" &&
         this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit !== job.lastCommit
       ) {
-        return await this.endJob(job, comments.branchMoved(job.prUrl ?? ""));
+        return await this.endJob(comments.branchMoved(job.prUrl ?? ""));
       }
 
       await this.startTask(prompt);
       this.updateJob({ phase: "working" });
     } catch (error) {
       console.error("Could not start the work on the issue", error);
-      await this.endJob(job, comments.failed(errorMessage(error)));
+      await this.endJob(comments.failed(errorMessage(error)));
     }
   }
 
@@ -438,7 +442,6 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     await this.endJob(
-      job,
       status.state === "failed"
         ? comments.failed(status.error, status.deniedOperations)
         : comments.changesLost,
@@ -453,7 +456,7 @@ export class AgentSandbox extends DurableObject<Env> {
 
     try {
       if (!this.container.running) {
-        return await this.endJob(job, comments.changesLost);
+        return await this.endJob(comments.changesLost);
       }
 
       // Nothing can change the files between this point and the pull request.
@@ -464,7 +467,7 @@ export class AgentSandbox extends DurableObject<Env> {
       const changes = await this.collectChanges();
 
       if (changes.state === "no-repository") {
-        return await this.endJob(job, comments.changesLost);
+        return await this.endJob(comments.changesLost);
       }
 
       if (changes.state !== "ready") {
@@ -487,7 +490,7 @@ export class AgentSandbox extends DurableObject<Env> {
       await this.publishChanges(job, changes);
     } catch (error) {
       console.error("Could not publish the work on the issue", error);
-      await this.endJob(job, comments.failed(errorMessage(error), job.deniedOperations));
+      await this.endJob(comments.failed(errorMessage(error), job.deniedOperations));
     }
   }
 
@@ -500,13 +503,13 @@ export class AgentSandbox extends DurableObject<Env> {
       const changes = this.ctx.storage.kv.get<SavedChanges>(savedChangesKey);
 
       if (changes === undefined) {
-        return await this.endJob(job, comments.changesLost);
+        return await this.endJob(comments.changesLost);
       }
 
       await this.publishChanges(job, changes);
     } catch (error) {
       console.error("Could not publish the work on the issue", error);
-      await this.endJob(job, comments.failed(errorMessage(error), job.deniedOperations));
+      await this.endJob(comments.failed(errorMessage(error), job.deniedOperations));
     }
   }
 
@@ -537,11 +540,10 @@ export class AgentSandbox extends DurableObject<Env> {
         return;
       }
 
-      const deadline = Date.now() + approvalTimeLimit;
-      this.updateJob({ phase: "waiting" });
-      this.ctx.storage.kv.put(approvalDeadlineKey, deadline);
-      await this.ctx.storage.setAlarm(deadline);
-      await this.comment(job, comments.needsApproval(published.paths));
+      this.ctx.storage.kv.put(approvalDeadlineKey, Date.now() + approvalTimeLimit);
+      // The alarm for the comment then sets the one for the deadline.
+      this.saveOutcome("waiting", comments.needsApproval(published.paths));
+      await this.sendPendingComment();
       return;
     }
 
@@ -551,7 +553,6 @@ export class AgentSandbox extends DurableObject<Env> {
 
     if (published.state === "no-changes") {
       return await this.endJob(
-        job,
         job.kind === "fix"
           ? comments.couldNotFix(job.prUrl ?? "", result, deniedOperations)
           : comments.noChanges(result, deniedOperations),
@@ -560,15 +561,15 @@ export class AgentSandbox extends DurableObject<Env> {
 
     if (published.state === "opened") {
       this.updateJob({ prUrl: published.url, lastCommit: published.commit });
-      return await this.endJob(job, comments.opened(published.url));
+      return await this.endJob(comments.opened(published.url));
     }
 
     this.updateJob({ lastCommit: published.commit });
-    await this.endJob(job, comments.fixCommitted(job.prUrl ?? "", result, deniedOperations));
+    await this.endJob(comments.fixCommitted(job.prUrl ?? "", result, deniedOperations));
   }
 
-  private async endJob(job: IssueJob, text: string): Promise<void> {
-    this.updateJob({ phase: "done" });
+  private async endJob(text: string): Promise<void> {
+    this.saveOutcome("done", text);
     this.deleteSavedChanges();
 
     // When the changes are lost, the next run needs the same approval.
@@ -584,7 +585,28 @@ export class AgentSandbox extends DurableObject<Env> {
       });
     }
 
-    await this.comment(job, text);
+    await this.sendPendingComment();
+  }
+
+  // Saves the phase, the comment about it, and an alarm in one transaction, so
+  // that a restart at any point does not lose the comment. Storage makes writes
+  // atomic only when nothing is awaited between them, so this is not async.
+  private saveOutcome(phase: "done" | "waiting", text: string): void {
+    this.updateJob({ phase });
+    this.ctx.storage.kv.put(pendingCommentKey, text);
+    void this.ctx.storage.setAlarm(Date.now());
+  }
+
+  // Only alarm handlers call this, and they never overlap, so the saved comment
+  // cannot change while it is sent. A restart after the request can repeat it.
+  private async sendPendingComment(): Promise<void> {
+    const text = this.ctx.storage.kv.get<string>(pendingCommentKey);
+    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
+
+    if (text !== undefined && job) {
+      await this.comment(job, text);
+      this.ctx.storage.kv.delete(pendingCommentKey);
+    }
   }
 
   private deleteSavedChanges(): void {
