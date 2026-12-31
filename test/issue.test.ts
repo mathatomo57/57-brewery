@@ -91,12 +91,18 @@ async function waitForPhase(issue: number, phase: IssueJob["phase"]): Promise<vo
 }
 
 // Replaces Claude Code, which hangs, with a result and the given changes.
-async function finishTask(issue: number, script: string, isError = false): Promise<void> {
+async function finishTask(
+	issue: number,
+	script: string,
+	isError = false,
+	permissionDenials: Array<{ tool_name: string }> = [],
+): Promise<void> {
 	const result = JSON.stringify({
 		type: "result",
 		subtype: "success",
 		is_error: isError,
 		result: "Done @someone",
+		permission_denials: permissionDenials,
 	});
 	await runInDurableObject(sandboxFor(issue), async (_instance, state) => {
 		const process = await state.container?.exec([
@@ -409,6 +415,44 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		await vi.waitFor(() => expect(comments(3).at(-1)).toContain("ファイルの変更がなかった"));
 		expect(await isRunning(3)).toBe(false);
 		expect(pullRequests()).toHaveLength(0);
+	}, 60_000);
+
+	it("reports denied operations in the pull request body, grouped by tool and counted", async () => {
+		await label(13);
+		await waitForPhase(13, "working");
+		await finishTask(13, "echo '{}' >package.json", false, [
+			{ tool_name: "Bash" },
+			{ tool_name: "Bash" },
+			{ tool_name: "Write" },
+		]);
+		await waitForPhase(13, "waiting");
+		await label(13, { label: "allow-deps" });
+		await waitForPhase(13, "done");
+		await vi.waitFor(() => expect(pullRequests()).toHaveLength(1));
+		expect(pullRequests()[0].body).toContain("auto mode");
+		expect(pullRequests()[0].body).toContain("Bash: 2件");
+		expect(pullRequests()[0].body).toContain("Write: 1件");
+	}, 60_000);
+
+	it("does not mention denied operations when there were none", async () => {
+		await label(14);
+		await waitForPhase(14, "working");
+		await finishTask(14, "echo '{}' >package.json");
+		await waitForPhase(14, "waiting");
+		await label(14, { label: "allow-deps" });
+		await waitForPhase(14, "done");
+		await vi.waitFor(() => expect(pullRequests()).toHaveLength(1));
+		expect(pullRequests()[0].body).not.toContain("auto mode");
+	}, 60_000);
+
+	it("reports denied operations in an issue comment when no pull request is made", async () => {
+		await label(15);
+		await waitForPhase(15, "working");
+		await finishTask(15, "true", false, [{ tool_name: "Bash" }]);
+		await waitForPhase(15, "done");
+		await vi.waitFor(() => expect(comments(15).at(-1)).toContain("ファイルの変更がなかった"));
+		expect(comments(15).at(-1)).toContain("auto mode");
+		expect(comments(15).at(-1)).toContain("Bash: 1件");
 	}, 60_000);
 
 	it("reports lost changes and keeps the approval for the next run", async () => {
