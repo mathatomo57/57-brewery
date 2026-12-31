@@ -163,7 +163,6 @@ describe("github.com access in the sandbox", { tags: ["container"] }, () => {
 		const sandbox = exports.AgentSandbox.getByName("outbound-restart");
 		const clone = await sandbox.cloneRepository("test-owner/test-repo", undefined);
 		expect(clone.exitCode).toBe(0);
-		expect(await sandbox.startTask("Do nothing")).toBe("started");
 
 		// Matches sandbox.ts's trustEnv, so git trusts the certificate that
 		// Outbound's interception presents for github.com.
@@ -171,12 +170,17 @@ describe("github.com access in the sandbox", { tags: ["container"] }, () => {
 		const lsRemote = () =>
 			runInDurableObject(sandbox, async (_instance, state) => {
 				const process = await state.container?.exec(
-					["git", "ls-remote", "https://github.com/octocat/Hello-World.git"],
+					["git", "ls-remote", repository],
 					{ env: { GIT_SSL_CAINFO: caPath }, stderr: "combined" },
 				);
 				const output = await process?.output();
 				return { exitCode: output?.exitCode, text: new TextDecoder().decode(output?.stdout) };
 			});
+
+		// The repository is reachable until the task starts, so the failures below
+		// come from the switch and not from the allowlist.
+		expect((await lsRemote()).exitCode).toBe(0);
+		expect(await sandbox.startTask("Do nothing")).toBe("started");
 
 		const beforeRestart = await lsRemote();
 		expect(beforeRestart.exitCode).not.toBe(0);
