@@ -1,3 +1,4 @@
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const repository = "https://github.com/test-owner/test-repo.git";
 const discovery = "/info/refs?service=git-upload-pack";
 const api = "https://api.github.com";
+const realFetch = globalThis.fetch;
 const sent: Array<Request> = [];
 const minted: Array<unknown> = [];
 let lookupStatus = 200;
@@ -35,8 +37,18 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function send(url: string, method = "GET", headers?: HeadersInit): Promise<Response> {
-	return exports.Outbound.fetch(new Request(url, { method, headers }));
+// With no `allowGitHub`, github.com is unreachable. Most tests pass it
+// explicitly, because that is the state AgentSandbox keeps while a clone is
+// safe to make.
+function send(
+	url: string,
+	method = "GET",
+	headers?: HeadersInit,
+	allowGitHub?: boolean,
+): Promise<Response> {
+	const outbound =
+		allowGitHub === undefined ? exports.Outbound : exports.Outbound({ props: { allowGitHub } });
+	return outbound.fetch(new Request(url, { method, headers }));
 }
 
 describe("Outbound", () => {
@@ -55,7 +67,7 @@ describe("Outbound", () => {
 		["GET", `${repository}${discovery}`],
 		["POST", `${repository}/git-upload-pack`],
 	])("adds a read-only token to %s %s", async (method, url) => {
-		expect((await send(url, method)).status).toBe(200);
+		expect((await send(url, method, undefined, true)).status).toBe(200);
 		expect(sent).toHaveLength(1);
 		expect(sent[0].headers.get("authorization")).toBe(
 			`Basic ${btoa("x-access-token:short-lived-token")}`,
@@ -70,9 +82,21 @@ describe("Outbound", () => {
 	it.each([
 		`https://github.com/octocat/Hello-World.git${discovery}`,
 		`https://github.com/test-owner/test-repo-2.git${discovery}`,
-	])("clones %s without the token", async (url) => {
-		expect((await send(url)).status).toBe(200);
-		expect(sent[0].headers.has("authorization")).toBe(false);
+	])("blocks a clone of %s even when github.com is reachable", async (url) => {
+		expect((await send(url, "GET", undefined, true)).status).toBe(403);
+		expect(sent).toHaveLength(0);
+		expect(minted).toHaveLength(0);
+	});
+
+	it("blocks a clone of GITHUB_REPOSITORY when allowGitHub is not passed", async () => {
+		expect((await send(`${repository}${discovery}`)).status).toBe(403);
+		expect(sent).toHaveLength(0);
+		expect(minted).toHaveLength(0);
+	});
+
+	it("blocks a clone of GITHUB_REPOSITORY when github.com is stopped", async () => {
+		expect((await send(`${repository}${discovery}`, "GET", undefined, false)).status).toBe(403);
+		expect(sent).toHaveLength(0);
 		expect(minted).toHaveLength(0);
 	});
 
@@ -92,7 +116,7 @@ describe("Outbound", () => {
 		["GET", `https://github.com.example.com/test-owner/test-repo.git${discovery}`],
 		["GET", `http://github.com/test-owner/test-repo.git${discovery}`],
 	])("blocks %s %s", async (method, url) => {
-		expect((await send(url, method)).status).toBe(403);
+		expect((await send(url, method, undefined, true)).status).toBe(403);
 		expect(sent).toHaveLength(0);
 		expect(minted).toHaveLength(0);
 	});
@@ -100,7 +124,74 @@ describe("Outbound", () => {
 	it("sends nothing to the repository when GitHub refuses the app", async () => {
 		lookupStatus = 404;
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		expect((await send(`${repository}${discovery}`)).status).toBe(502);
+		expect((await send(`${repository}${discovery}`, "GET", undefined, true)).status).toBe(502);
 		expect(sent).toHaveLength(0);
 	});
+});
+
+// octocat/Hello-World stands in for the configured repository, which does not
+// exist on github.com.
+describe("github.com access in the sandbox", { tags: ["container"] }, () => {
+	it("stays blocked once a task starts, even after the sandbox restarts", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			const request = new Request(input, init);
+			const url = new URL(request.url);
+
+			if (url.hostname === "gateway.ai.cloudflare.com") {
+				return new Promise<Response>(() => {});
+			}
+
+			if (url.hostname === "api.github.com") {
+				return url.pathname.endsWith("/installation")
+					? Response.json({ id: 42 })
+					: Response.json({ token: "short-lived-token" }, { status: 201 });
+			}
+
+			if (url.hostname === "github.com") {
+				url.pathname = url.pathname.replace(
+					"/test-owner/test-repo.git",
+					"/octocat/Hello-World.git",
+				);
+				const headers = new Headers(request.headers);
+				headers.delete("authorization");
+				return realFetch(new Request(url, new Request(request, { headers })));
+			}
+
+			return realFetch(request);
+		});
+
+		const sandbox = exports.AgentSandbox.getByName("outbound-restart");
+		const clone = await sandbox.cloneRepository("test-owner/test-repo", undefined);
+		expect(clone.exitCode).toBe(0);
+
+		// Matches sandbox.ts's trustEnv, so git trusts the certificate that
+		// Outbound's interception presents for github.com.
+		const caPath = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+		const lsRemote = () =>
+			runInDurableObject(sandbox, async (_instance, state) => {
+				const process = await state.container?.exec(
+					["git", "ls-remote", repository],
+					{ env: { GIT_SSL_CAINFO: caPath }, stderr: "combined" },
+				);
+				const output = await process?.output();
+				return { exitCode: output?.exitCode, text: new TextDecoder().decode(output?.stdout) };
+			});
+
+		// The repository is reachable until the task starts, so the failures below
+		// come from the switch and not from the allowlist.
+		expect((await lsRemote()).exitCode).toBe(0);
+		expect(await sandbox.startTask("Do nothing")).toBe("started");
+
+		const beforeRestart = await lsRemote();
+		expect(beforeRestart.exitCode).not.toBe(0);
+		expect(beforeRestart.text).toContain("403");
+
+		await evictDurableObject(sandbox);
+		// The container keeps running, so this calls setUpSandbox again.
+		await sandbox.readDiff();
+
+		const afterRestart = await lsRemote();
+		expect(afterRestart.exitCode).not.toBe(0);
+		expect(afterRestart.text).toContain("403");
+	}, 60_000);
 });

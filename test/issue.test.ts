@@ -462,6 +462,16 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		expect(pullRequests()).toHaveLength(0);
 	}, 60_000);
 
+	it("ends a job that waits without a deadline", async () => {
+		const job = jobFor(12, { branch: "agent/issue-12-aaaaaaaa", lastCommit: fixCommit });
+		await seedJob(12, { ...job, phase: "waiting" });
+		await runInDurableObject(sandboxFor(12), (_instance, state) =>
+			state.storage.setAlarm(Date.now() + 60_000),
+		);
+		await runDurableObjectAlarm(sandboxFor(12));
+		expect((await stored<IssueJob>(12, jobKey))?.phase).toBe("done");
+	});
+
 	it("reports work that was interrupted and does not repeat it", async () => {
 		await runInDurableObject(sandboxFor(5), async (_instance, state) => {
 			state.storage.kv.put(jobKey, {

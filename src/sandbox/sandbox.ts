@@ -26,6 +26,10 @@ const taskTimeLimit = 30 * 60 * 1000;
 const taskKey = "task";
 export const taskDeadlineKey = "task-deadline";
 const taskTimedOutKey = "task-timed-out";
+// Whether a task has been started in the running container. While this is
+// set, github.com stays unreachable, including across a Durable Object
+// restart. A new container clears it, so a clone can reach github.com again.
+const taskStartedKey = "task-started";
 const checkoutKey = "checkout";
 export const jobKey = "issue-job";
 export const approvalKey = "dependencies-approved";
@@ -192,6 +196,18 @@ export class AgentSandbox extends DurableObject<Env> {
       await this.files.mkdir(taskDirectory);
       this.ctx.storage.kv.delete(taskTimedOutKey);
 
+      // Recorded before the switch, so a restart during the switch still
+      // keeps github.com unreachable. Rolled back if the switch fails, so
+      // the task does not start without it.
+      this.ctx.storage.kv.put(taskStartedKey, true);
+
+      try {
+        await this.setGitHubAccess(false);
+      } catch (error) {
+        this.ctx.storage.kv.delete(taskStartedKey);
+        throw error;
+      }
+
       await this.container.exec(
         ["/bin/sh", "-c", taskScript, "agent", taskDirectory, ...this.agentCommand(prompt)],
         {
@@ -296,9 +312,9 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   // The deadline is re-checked instead of trusted, in case the alarm ever
-  // fires before it.
+  // fires before it. Without a deadline, there are no saved changes to keep.
   private async checkApprovalDeadline(job: IssueJob): Promise<void> {
-    const deadline = this.ctx.storage.kv.get<number>(approvalDeadlineKey) ?? Infinity;
+    const deadline = this.ctx.storage.kv.get<number>(approvalDeadlineKey) ?? 0;
 
     if (Date.now() < deadline) {
       await this.ctx.storage.setAlarm(deadline);
@@ -717,6 +733,7 @@ export class AgentSandbox extends DurableObject<Env> {
       this.ctx.storage.kv.delete(checkoutKey);
       this.ctx.storage.kv.delete(taskDeadlineKey);
       this.ctx.storage.kv.delete(taskTimedOutKey);
+      this.ctx.storage.kv.delete(taskStartedKey);
       this.container.start({
         image: this.container.images.agent,
         instance: "standard-1",
@@ -725,14 +742,23 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     try {
-      await this.container.interceptAllOutboundHttp(this.ctx.exports.Outbound);
-      await this.container.interceptOutboundHttps("*", this.ctx.exports.Outbound);
+      // Called again for a container that is already running, this replaces
+      // its interception target instead of adding another. A task that
+      // already started stays blocked from github.com, even across this
+      // restart.
+      await this.setGitHubAccess(this.ctx.storage.kv.get(taskStartedKey) !== true);
       await this.container.setInactivityTimeout(inactivityTimeout);
     } catch (error) {
       // The next request starts a new container.
       await this.container.destroy();
       throw error;
     }
+  }
+
+  private async setGitHubAccess(allowGitHub: boolean): Promise<void> {
+    const outbound = this.ctx.exports.Outbound({ props: { allowGitHub } });
+    await this.container.interceptAllOutboundHttp(outbound);
+    await this.container.interceptOutboundHttps("*", outbound);
   }
 
   private async taskStatus(): Promise<TaskStatus> {

@@ -1,11 +1,40 @@
 import { runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
-import { expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+// vitest.config.ts sets the repository and the key of the app.
+const realFetch = globalThis.fetch;
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 // This test downloads a small package from npm into a real container.
 it("installs from npm but cannot publish", { tags: ["container"], timeout: 60_000 }, async () => {
+	// octocat/Hello-World stands in for the configured repository, which does
+	// not exist on github.com.
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+		const request = new Request(input, init);
+		const url = new URL(request.url);
+
+		if (url.hostname === "api.github.com") {
+			return url.pathname.endsWith("/installation")
+				? Response.json({ id: 42 })
+				: Response.json({ token: "short-lived-token" }, { status: 201 });
+		}
+
+		if (url.hostname === "github.com") {
+			url.pathname = url.pathname.replace("/test-owner/test-repo.git", "/octocat/Hello-World.git");
+			const headers = new Headers(request.headers);
+			headers.delete("authorization");
+			return realFetch(new Request(url, new Request(request, { headers })));
+		}
+
+		return realFetch(request);
+	});
+
 	const sandbox = exports.AgentSandbox.getByName("npm-read");
-	const clone = await sandbox.cloneRepository("octocat/Hello-World", undefined);
+	const clone = await sandbox.cloneRepository("test-owner/test-repo", undefined);
 	expect(clone.exitCode).toBe(0);
 
 	const run = (script: string) =>
