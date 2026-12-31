@@ -3,7 +3,7 @@ import { exports } from "cloudflare:workers";
 import { expect, it } from "vite-plus/test";
 
 // This test downloads a small package from npm into a real container.
-it("installs from npm but cannot publish", async () => {
+it("installs from npm but cannot publish", { tags: ["container"], timeout: 60_000 }, async () => {
 	const sandbox = exports.AgentSandbox.getByName("npm-read");
 	const clone = await sandbox.cloneRepository("octocat/Hello-World", undefined);
 	expect(clone.exitCode).toBe(0);
@@ -33,4 +33,4 @@ it("installs from npm but cannot publish", async () => {
 	);
 	expect(publish.exitCode).not.toBe(0);
 	expect(publish.text).toContain("403");
-}, 60_000);
+});

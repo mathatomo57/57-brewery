@@ -167,7 +167,7 @@ afterEach(() => {
 });
 
 describe("webhook signature", () => {
-	it("rejects a missing, wrong, or reused signature", async () => {
+	it("rejects a missing, wrong, or reused signature", { tags: ["container"] }, async () => {
 		const payload = payloadFor(900, {});
 		const headers = { "x-github-event": "issues", "x-github-delivery": "1" };
 		const otherPayload = await sign(payloadFor(901, {}));
@@ -199,7 +199,7 @@ describe("webhook signature", () => {
 	});
 });
 
-describe("webhook filter", () => {
+describe("webhook filter", { tags: ["container"] }, () => {
 	it.each<[string, EventOptions]>([
 		["another person", { sender: { id: 1002, type: "User" } }],
 		["a bot", { sender: { id: 1001, type: "Bot" } }],
@@ -299,7 +299,7 @@ describe("workflow_run webhook filter", () => {
 		expect(await response.text()).toBe("Ignored");
 	});
 
-	it("ignores a commit that the factory did not make last", async () => {
+	it("ignores a commit that the factory did not make last", { tags: ["container"] }, async () => {
 		await seedJob(931, jobFor(931, { branch: "agent/issue-931-aaaaaaaa", lastCommit: "a".repeat(40) }));
 		const response = await workflowRun({
 			headBranch: "agent/issue-931-aaaaaaaa",
@@ -310,7 +310,7 @@ describe("workflow_run webhook filter", () => {
 		expect((await stored<IssueJob>(931, jobKey))?.fixAttempts).toBe(0);
 	});
 
-	it("ignores a run for a job that has not finished", async () => {
+	it("ignores a run for a job that has not finished", { tags: ["container"] }, async () => {
 		await seedJob(
 			932,
 			jobFor(932, { branch: "agent/issue-932-aaaaaaaa", lastCommit: fixCommit, phase: "working" }),
@@ -322,7 +322,7 @@ describe("workflow_run webhook filter", () => {
 });
 
 // These tests clone a small public repository into a real container.
-describe("work on an issue", () => {
+describe("work on an issue", { tags: ["container"] }, () => {
 	it("waits for approval of dependency changes, then opens a pull request", async () => {
 		const first = await label(1, { delivery: "delivery-1" });
 		expect(first.status).toBe(202);
@@ -440,7 +440,7 @@ function startFix(issue: number, runId: number, commit: string): Promise<"starte
 
 const branchUpdates = () => sent.filter(({ path }) => path.endsWith("/git/refs/heads/test"));
 
-describe("fixing a failed check", () => {
+describe("fixing a failed check", { tags: ["container"] }, () => {
 
 	it("fixes a failure in the container and commits to the same branch", async () => {
 		await label(7);

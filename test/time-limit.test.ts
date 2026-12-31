@@ -49,7 +49,7 @@ const stopped = { state: "failed", error: "The task was stopped after 30 minutes
 const countClaude = "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(claude[^)]*) [^ZX]' || true";
 const countDetached = "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(detached) [^ZX]' || true";
 
-describe("task time limit", () => {
+describe("task time limit", { tags: ["container"] }, () => {
 	it("lets a task run until the deadline, then stops it and keeps the changes", async () => {
 		const sandbox = await startHangingTask("limit-stop");
 		await vi.waitFor(async () => expect(await run(sandbox, countClaude)).not.toBe("0"), 10_000);
