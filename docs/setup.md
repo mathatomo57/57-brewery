@@ -44,12 +44,12 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 
 | シークレット | 用途 | 作り方 | 入れ替え方 |
 |---|---|---|---|
-| `AI_GATEWAY_TOKEN` | AI Gateway の認証トークン（[`src/sandbox/outbound.ts`](../src/sandbox/outbound.ts)） | AI Gateway の画面でゲートウェイの認証を有効にしたときに発行される | 画面で古いトークンを無効にし、新しいトークンを発行して入れ替える |
-| `API_TOKEN` | Worker の API を呼ぶときの `Authorization: Bearer` の値（[`src/entry/index.ts`](../src/entry/index.ts)） | ランダムな文字列を生成する | 新しい値を生成し、呼び出し元と同時に更新する |
-| `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | GitHub App の画面で新しい鍵を生成し、同じ手順で変換してから古い鍵を無効にする |
-| `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | GitHub App の Webhook 設定と同時に新しい値へ入れ替える |
+| `AI_GATEWAY_TOKEN` | AI Gateway の認証トークン（[`src/sandbox/outbound.ts`](../src/sandbox/outbound.ts)） | ゲートウェイの Settings で、このゲートウェイ用のトークンを作る。値は作ったときにしか表示されない | 新しいトークンを作って Worker に登録し、動作を確認してから古いトークンを無効にする |
+| `API_TOKEN` | Worker の API を呼ぶときの `Authorization: Bearer` の値（[`src/entry/index.ts`](../src/entry/index.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、呼び出し元の値も変える |
+| `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | 新しい鍵を作り、同じ手順で変換して Worker に登録する。動作を確認してから、GitHub App の画面で古い鍵を削除する |
+| `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、すぐに GitHub App の Webhook の Secret も同じ値に変える。両方が揃うまでの通知は拒否される |
 
-ローカルでは `.dev.vars` にこれらの値を置く。このファイルはコミットしない。
+ローカルで使う値は `.dev.vars` に置き、コミットしない。デプロイのときは、このファイルにある値だけが Worker に登録される。ここにない値は、前に登録したものがそのまま残る。
 
 ## ラベル
 
@@ -57,8 +57,8 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 
 | ラベル | 意味 | 付けてよい人 |
 |---|---|---|
-| `agent` | この Issue で作業を始める | `GITHUB_OWNER_ID` のオーナーのみ。ほかの人が付けても無視される |
-| `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認 | 誰でも付けられる。Webhook は `labeled` イベントの送信者ではなく、ラベルが付いているかどうかで判断する |
+| `agent` | この Issue で作業を始める | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても無視される |
+| `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認 | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても承認にならない |
 
 ## デプロイ
 
