@@ -32,6 +32,8 @@ const WorkflowRunEvent = z.object({
 		conclusion: z.string().nullable(),
 		head_branch: z.string(),
 		head_sha: z.string(),
+		// Null when the fork has been deleted
+		head_repository: z.object({ full_name: z.string() }).nullable(),
 	}),
 	repository: z.object({ full_name: z.string() }),
 });
@@ -117,6 +119,8 @@ export async function handleWebhook(
 			event.workflow_run.conclusion !== "failure" ||
 			event.workflow_run.event !== "pull_request" ||
 			event.workflow_run.path !== checkWorkflowPath ||
+			// A pull request from a fork can use the same branch name and commit.
+			event.workflow_run.head_repository?.full_name !== event.repository.full_name ||
 			!repository ||
 			!match
 		) {

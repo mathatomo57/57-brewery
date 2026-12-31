@@ -6,7 +6,7 @@ tags: [cost, github]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T16:08:20Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:31:49Z" }
 ---
 
 # 0009 検査に失敗した PR を 2 回まで自動で直す
@@ -23,6 +23,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T16:08:20Z" }
 - `workflow_run.event`が`pull_request`、`path`が`.github/workflows/check.yml`
 - `repository.full_name`がこのリポジトリと同じ
 - `head_branch`が`agent/issue-<番号>-<8桁の16進数>`の形
+- 検査した PR のブランチが、フォークではなく対象リポジトリにある
 - `head_branch`と`head_sha`が、実行に記録したブランチと、ファクトリーが最後に作ったコミットに一致する
 - 実行の`phase`が`done`
 
