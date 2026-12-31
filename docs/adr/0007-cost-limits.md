@@ -9,10 +9,10 @@ x-ai-factory-implementation: partial
 generated: { by: claude-code/claude-sonnet-5, at: "2026-12-30T16:00:00Z" }
 sources:
   - id: pr-5
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/5
+    resource: https://github.com/mathatomo57/57-brewery/pull/5
     title: 1 回の作業に 30 分の上限を追加
   - id: pr-9
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/9
+    resource: https://github.com/mathatomo57/57-brewery/pull/9
     title: Issue からの実行が終わったらコンテナを止める
   - id: containers-pricing
     resource: https://developers.cloudflare.com/containers/platform/pricing/

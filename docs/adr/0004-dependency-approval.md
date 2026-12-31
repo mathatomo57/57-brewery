@@ -9,7 +9,7 @@ x-ai-factory-implementation: done
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
 sources:
   - id: pr-7
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/7
+    resource: https://github.com/mathatomo57/57-brewery/pull/7
     title: Issue のラベルから作業を始めて PR を作成
   - id: code-owners
     resource: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners

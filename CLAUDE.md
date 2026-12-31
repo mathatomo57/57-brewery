@@ -1,4 +1,4 @@
-# ai-factory-sandbox
+# 57-brewery
 
 GitHub の Issue にラベルを付けると、コンテナの中で Claude Code が作業し、Worker が PR を作成するシステムです。
 
