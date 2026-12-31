@@ -2,8 +2,7 @@ import { expect, it } from "vitest";
 
 function countLines(text: string): number {
 	const lines = text.split("\n");
-	const lastLine = lines.at(-1);
-	return lines.length - 1;
+	return lines.length;
 }
 
 it("counts the lines of a text", () => {
