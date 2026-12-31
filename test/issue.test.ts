@@ -3,13 +3,23 @@ import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { IssueJob } from "../src/factory/issue-job";
-import { approvalKey, jobKey, taskDeadlineKey } from "../src/sandbox/sandbox";
+import {
+	approvalDeadlineKey,
+	approvalKey,
+	jobKey,
+	savedChangesKey,
+	taskDeadlineKey,
+} from "../src/sandbox/sandbox";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";
 const Payload = z.object({ title: z.string().optional(), body: z.string().optional() });
+const BlobPayload = z.object({ content: z.string(), encoding: z.literal("base64") });
 const realFetch = globalThis.fetch;
 const sent: Array<{ path: string; title: string; body: string }> = [];
+// The content sent to create a blob, so a test can check that binary content
+// survives being saved and read back.
+const blobContents: Array<string> = [];
 
 type EventOptions = {
 	label?: string;
@@ -112,6 +122,7 @@ const pullRequests = () => sent.filter(({ path }) => path.endsWith("/pulls"));
 
 beforeEach(() => {
 	sent.length = 0;
+	blobContents.length = 0;
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
 		const url = new URL(request.url);
@@ -147,8 +158,13 @@ beforeEach(() => {
 		}
 
 		if (request.method !== "GET") {
-			const { title = "", body = "" } = Payload.parse(await request.json());
+			const json = await request.json();
+			const { title = "", body = "" } = Payload.parse(json);
 			sent.push({ path: url.pathname, title, body });
+
+			if (url.pathname.endsWith("/git/blobs")) {
+				blobContents.push(BlobPayload.parse(json).content);
+			}
 		}
 
 		return Response.json({
@@ -331,23 +347,42 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		await waitForPhase(1, "working");
 		expect(comments(1)).toHaveLength(1);
 
-		await finishTask(1, "echo '{}' >package.json");
+		// logo.png is not text, to check that its exact bytes survive being saved.
+		await finishTask(
+			1,
+			"echo '{}' >package.json\nprintf '\\211PNG\\015\\012\\032\\012\\000\\001\\376\\377' >logo.png",
+		);
 		await waitForPhase(1, "waiting");
 		expect(comments(1)).toHaveLength(2);
 		expect(comments(1)[1]).toContain("package.json");
 		expect(pullRequests()).toHaveLength(0);
-		expect(await isRunning(1)).toBe(true);
+		// The approval can take a long time to arrive, so the container is
+		// stopped while waiting for it; the changes are saved instead.
+		expect(await isRunning(1)).toBe(false);
+		expect(await stored(1, savedChangesKey)).toBeDefined();
 		expect(await (await label(1, { delivery: "delivery-1" })).text()).toBe("ignored");
 
 		await label(1, { label: "allow-deps" });
 		await waitForPhase(1, "done");
 		await vi.waitFor(() => expect(comments(1)).toHaveLength(3));
+		// The pull request is made from the saved changes, without starting the container.
 		expect(await isRunning(1)).toBe(false);
 		expect(pullRequests()).toHaveLength(1);
 		expect(pullRequests()[0].title).toBe("挨拶を追加する");
 		expect(pullRequests()[0].body).toContain("Closes #1\n\n```text\nDone @someone\n```");
 		expect(comments(1)[2]).toContain("https://github.com/test-owner/test-repo/pull/7");
 		expect(await stored(1, approvalKey)).toBeUndefined();
+		expect(await stored(1, savedChangesKey)).toBeUndefined();
+
+		const logoBytes = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0xfe, 0xff,
+		]);
+		expect(
+			blobContents.some((content) => {
+				const bytes = Uint8Array.fromBase64(content);
+				return bytes.length === logoBytes.length && bytes.every((byte, i) => byte === logoBytes[i]);
+			}),
+		).toBe(true);
 	}, 60_000);
 
 	it("opens a pull request at once when the approval came first", async () => {
@@ -376,15 +411,19 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		expect(pullRequests()).toHaveLength(0);
 	}, 60_000);
 
-	it("reports a lost container and keeps the approval for the next run", async () => {
+	it("reports lost changes and keeps the approval for the next run", async () => {
 		await label(4);
 		await waitForPhase(4, "working");
 		await finishTask(4, "echo '{}' >package.json");
 		await waitForPhase(4, "waiting");
-		await runInDurableObject(sandboxFor(4), (_instance, state) => state.container?.destroy());
+		// The container is already stopped; losing the saved changes themselves
+		// is what makes the pull request impossible.
+		await runInDurableObject(sandboxFor(4), (_instance, state) =>
+			state.storage.kv.delete(savedChangesKey),
+		);
 		await label(4, { label: "allow-deps" });
 		await waitForPhase(4, "done");
-		await vi.waitFor(() => expect(comments(4).at(-1)).toContain("変更が消えた"));
+		await vi.waitFor(() => expect(comments(4).at(-1)).toContain("保存した変更が見つからない"));
 		expect(await stored(4, approvalKey)).toBe(true);
 	}, 60_000);
 
@@ -398,6 +437,29 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		await waitForPhase(6, "done");
 		await vi.waitFor(() => expect(comments(6).at(-1)).toContain("stopped after 30 minutes"));
 		expect(await isRunning(6)).toBe(false);
+	}, 60_000);
+
+	it("keeps the saved changes while the approval deadline has not passed, and deletes them after", async () => {
+		await label(11);
+		await waitForPhase(11, "working");
+		await finishTask(11, "echo '{}' >package.json");
+		await waitForPhase(11, "waiting");
+		expect(await stored(11, savedChangesKey)).toBeDefined();
+
+		// The alarm firing before the deadline must not delete anything.
+		await runDurableObjectAlarm(sandboxFor(11));
+		expect((await stored<IssueJob>(11, jobKey))?.phase).toBe("waiting");
+		expect(await stored(11, savedChangesKey)).toBeDefined();
+		expect(comments(11)).toHaveLength(2);
+
+		await runInDurableObject(sandboxFor(11), (_instance, state) => {
+			state.storage.kv.put(approvalDeadlineKey, Date.now() - 1);
+		});
+		await runDurableObjectAlarm(sandboxFor(11));
+		await waitForPhase(11, "done");
+		expect(await stored(11, savedChangesKey)).toBeUndefined();
+		await vi.waitFor(() => expect(comments(11).at(-1)).toContain("削除しました"));
+		expect(pullRequests()).toHaveLength(0);
 	}, 60_000);
 
 	it("reports work that was interrupted and does not repeat it", async () => {

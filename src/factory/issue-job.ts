@@ -110,8 +110,9 @@ export const comments = {
 	noChanges: (result: string) =>
 		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}\n\n${retryHint}`,
 	needsApproval: (paths: Array<string>) =>
-		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。30分ほどたつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
-	changesLost: `コンテナが停止し、変更が消えたため、作業を続けられませんでした。${retryHint}`,
+		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
+	changesLost: `保存した変更が見つからないため、PRを作成できませんでした。${retryHint}`,
+	approvalExpired: `承認を7日待ちましたが付かなかったため、保存していた変更を削除しました。${retryHint}`,
 	interrupted: `処理が途中で中断しました。PRの状態を確認してください。${retryHint}`,
 	failed: (reason: string) => `作業に失敗しました。\n\n${quote(reason)}\n\n${retryHint}`,
 };
