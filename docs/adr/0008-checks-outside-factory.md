@@ -9,7 +9,7 @@ x-ai-factory-implementation: done
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T15:08:15Z" }
 sources:
   - id: issue-10
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/issues/10
+    resource: https://github.com/mathatomo57/57-brewery/issues/10
     title: src を役割ごとに 4 つのフォルダに分ける
   - id: app-permissions
     resource: https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app

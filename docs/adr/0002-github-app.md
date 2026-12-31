@@ -9,7 +9,7 @@ x-ai-factory-implementation: done
 generated: { by: claude-code/claude-sonnet-5, at: "2026-12-30T16:00:00Z" }
 sources:
   - id: pr-4
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/4
+    resource: https://github.com/mathatomo57/57-brewery/pull/4
     title: GitHub の認証を GitHub App に変更
 ---
 
@@ -21,7 +21,7 @@ sources:
 
 ## 決定
 
-GitHub App `akagawa-factory-employee` を使います。必要になるたびに、1 時間で切れるトークンを発行します。トークンごとに、対象のリポジトリと権限を次のように絞ります。
+GitHub App `57-brewer` を使います。必要になるたびに、1 時間で切れるトークンを発行します。トークンごとに、対象のリポジトリと権限を次のように絞ります。
 
 | 用途 | 権限 |
 |---|---|

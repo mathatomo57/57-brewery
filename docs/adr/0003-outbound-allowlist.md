@@ -9,7 +9,7 @@ x-ai-factory-implementation: done
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
 sources:
   - id: pr-6
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/6
+    resource: https://github.com/mathatomo57/57-brewery/pull/6
     title: コンテナから npm のダウンロードだけを許可
 ---
 

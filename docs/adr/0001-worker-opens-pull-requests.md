@@ -9,7 +9,7 @@ x-ai-factory-implementation: done
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
 sources:
   - id: pr-2
-    resource: https://github.com/mathatomo57/ai-factory-sandbox/pull/2
+    resource: https://github.com/mathatomo57/57-brewery/pull/2
     title: Claude Code を動かして PR を作る Worker を追加
 ---
 

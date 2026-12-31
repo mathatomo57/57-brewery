@@ -29,7 +29,7 @@ export default defineConfig({
       // Callers send this value as `Authorization: Bearer <API_TOKEN>`
       API_TOKEN: bindings.secret(),
       // The only repository that the GitHub App is used for
-      GITHUB_REPOSITORY: bindings.text("mathatomo57/ai-factory-sandbox"),
+      GITHUB_REPOSITORY: bindings.text("mathatomo57/57-brewery"),
       GITHUB_APP_CLIENT_ID: bindings.text("Iv23li8RkZvZ9HocB1kf"),
       // PKCS#8 in DER format, encoded with Base64
       GITHUB_APP_PRIVATE_KEY: bindings.secret(),

@@ -1,6 +1,6 @@
 ---
 okf_version: "0.3"
-title: ai-factory-sandbox の設計
+title: 57-brewery の設計
 description: Issue から PR を自動で作るシステムの用語と設計上の決定。コードを変える前に読む。
 ---
 
