@@ -10,16 +10,34 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-// AI Gateway never answers, so Claude Code hangs.
+// AI Gateway never answers, so Claude Code hangs. octocat/Hello-World stands
+// in for the configured repository, which does not exist on github.com.
 async function startHangingTask(name: string) {
-	vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
-		return new URL(request.url).hostname === "gateway.ai.cloudflare.com"
-			? new Promise<Response>(() => {})
-			: realFetch(request);
+		const url = new URL(request.url);
+
+		if (url.hostname === "gateway.ai.cloudflare.com") {
+			return new Promise<Response>(() => {});
+		}
+
+		if (url.hostname === "api.github.com") {
+			return url.pathname.endsWith("/installation")
+				? Response.json({ id: 42 })
+				: Response.json({ token: "short-lived-token" }, { status: 201 });
+		}
+
+		if (url.hostname === "github.com") {
+			url.pathname = url.pathname.replace("/test-owner/test-repo.git", "/octocat/Hello-World.git");
+			const headers = new Headers(request.headers);
+			headers.delete("authorization");
+			return realFetch(new Request(url, new Request(request, { headers })));
+		}
+
+		return realFetch(request);
 	});
 	const sandbox = exports.AgentSandbox.getByName(name);
-	const clone = await sandbox.cloneRepository("octocat/Hello-World", undefined);
+	const clone = await sandbox.cloneRepository("test-owner/test-repo", undefined);
 	expect(clone.exitCode).toBe(0);
 	expect(await sandbox.startTask("Do nothing")).toBe("started");
 	expect(await sandbox.readTask()).toEqual({ state: "running" });

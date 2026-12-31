@@ -1,12 +1,12 @@
 ---
 type: Architecture Decision
 title: "0003 コンテナの通信は許可したものだけを通す"
-description: コンテナから通信できる相手を AI Gateway、GitHub の clone、npm のダウンロードに限る。
+description: コンテナから通信できる相手を AI Gateway、自分のリポジトリの clone、npm のダウンロードに限る。
 tags: [security, network]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T01:32:29Z" }
 sources:
   - id: pr-6
     resource: https://github.com/mathatomo57/57-brewery/pull/6
@@ -26,10 +26,12 @@ sources:
 | 相手 | 許可すること |
 |---|---|
 | AI Gateway | このシステム用の Gateway へのリクエスト |
-| `github.com` | clone と fetch |
+| `github.com` | `GITHUB_REPOSITORY` の clone と fetch だけ |
 | `registry.npmjs.org` | GET と HEAD |
 
 npm の GET 以外を断るのは、パッケージの公開を使ってコードを外に送れるためです。インストール時のスクリプトも既定で無効にします。
+
+`github.com` は `GITHUB_REPOSITORY` 以外のリポジトリには 403 を返します。公開リポジトリに書かれた悪意のある指示を読み込むおそれを減らすためです。さらに、Claude Code のタスクが動いている間は `github.com` への通信をすべて止めます。`AgentSandbox` が `Outbound` に渡す `props`（`allowGitHub`）でこの切り替えをします。タスクを始めたことはストレージに記録するため、Durable Object が再起動しても止めた状態のままになります。新しいコンテナを始めたときだけ、次の clone のために許可し直します。
 
 QA 用のコンテナを分ける案もありましたが、Claude Code が自分でテストして直せなくなるため採用しませんでした。
 
@@ -38,3 +40,4 @@ QA 用のコンテナを分ける案もありましたが、Claude Code が自�
 - インストール時に npm 以外からファイルを取得するパッケージは使えない
 - スクリプトの無効化は Claude Code が解除できるため、防御として頼るのは通信の制限のほうにする
 - パッケージのコードは変更と同じコンテナで動くので、[0004](0004-dependency-approval.md) の承認で補う
+- タスクが動いている間は `github.com` に全く届かないため、依頼とは別のリポジトリにある指示をコンテナが読みに行くことはできない
