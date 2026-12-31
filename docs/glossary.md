@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T01:32:29Z" }
 ---
 
 # 用語集
@@ -24,7 +24,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
 | 変更 | チェックアウトのコミットと比べて、追加、編集、削除されたファイル | `ChangedFile` |
 | 承認 | 依存関係のファイルを含む変更を PR にしてよいという、オーナーの許可 | `allow-deps` ラベル |
 | 進行役 | 実行の手順を順番に進める部分 | 現在は `AgentSandbox` の中。[ADR 0005](adr/0005-workflows-orchestrator.md) で分離する |
-| 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分 | `Outbound` |
+| 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分。タスクが動いている間は `github.com` への通信も止める | `Outbound` |
 
 ## 関係
 
