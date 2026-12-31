@@ -1,0 +1,69 @@
+---
+type: Playbook
+title: 画面で行う設定
+description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
+tags: [operations]
+status: stable
+generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T00:00:00Z" }
+---
+
+# 画面で行う設定
+
+Cloudflare と GitHub の画面で行った設定は、コードに残りません。ここに手順と理由をまとめ、同じ環境を作り直せるようにします。
+
+## AI Gateway
+
+[ADR 0007](adr/0007-cost-limits.md) で決めた、Claude の利用料の上限をここで設定します。
+
+- ゲートウェイの ID は `default`。アカウント ID とあわせて [`cloudflare.config.ts`](../cloudflare.config.ts) の `AI_GATEWAY_ACCOUNT_ID`、`AI_GATEWAY_ID` を参照する
+- 認証を有効にする。Worker はリクエストに `AI_GATEWAY_TOKEN` を付ける（[`src/sandbox/outbound.ts`](../src/sandbox/outbound.ts) を参照）
+- 費用の上限は 1 日 10 ドル。期間は 86,400 秒、方式は fixed にする
+- ログの収集を有効にする
+
+## GitHub App
+
+[ADR 0002](adr/0002-github-app.md) で決めた、個人のアクセストークンを使わない方針をここで設定します。
+
+App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`](../cloudflare.config.ts) の `GITHUB_APP_CLIENT_ID` を参照する。リポジトリの権限は次のとおり。
+
+| 権限 | 設定 | 用途 |
+|---|---|---|
+| Contents | Read and write | clone とコミット |
+| Pull requests | Read and write | PR の作成 |
+| Issues | Read and write | ラベルの通知とコメント |
+| Actions | Read-only | 失敗した検査のログの取得 |
+| Workflows | **付けない** | ファクトリーが自分の検査を変えられないようにするため（[ADR 0008](adr/0008-checks-outside-factory.md)） |
+
+- 受け取るイベントは Issues と Workflow run
+- Webhook の URL は `https://<Worker のドメイン>/github/webhook`。Secret は `GITHUB_WEBHOOK_SECRET` と同じ値にする
+- 権限を増やしたときは、インストール先での承認も必要になる
+
+## シークレット
+
+[`cloudflare.config.ts`](../cloudflare.config.ts) で `bindings.secret()` になっているものについて、用途、作り方、入れ替え方をまとめます。
+
+| シークレット | 用途 | 作り方 | 入れ替え方 |
+|---|---|---|---|
+| `AI_GATEWAY_TOKEN` | AI Gateway の認証トークン（[`src/sandbox/outbound.ts`](../src/sandbox/outbound.ts)） | ゲートウェイの Settings で、このゲートウェイ用のトークンを作る。値は作ったときにしか表示されない | 新しいトークンを作って Worker に登録し、動作を確認してから古いトークンを無効にする |
+| `API_TOKEN` | Worker の API を呼ぶときの `Authorization: Bearer` の値（[`src/entry/index.ts`](../src/entry/index.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、呼び出し元の値も変える |
+| `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | 新しい鍵を作り、同じ手順で変換して Worker に登録する。動作を確認してから、GitHub App の画面で古い鍵を削除する |
+| `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、すぐに GitHub App の Webhook の Secret も同じ値に変える。両方が揃うまでの通知は拒否される |
+
+ローカルで使う値は `.dev.vars` に置き、コミットしない。デプロイのときは、このファイルにある値だけが Worker に登録される。ここにない値は、前に登録したものがそのまま残る。
+
+## ラベル
+
+[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md) に合わせる。
+
+| ラベル | 意味 | 付けてよい人 |
+|---|---|---|
+| `agent` | この Issue で作業を始める | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても無視される |
+| `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認 | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても承認にならない |
+
+## デプロイ
+
+Docker が必要。
+
+1. `main` の検査が成功していることを確認する
+2. `npx cf deploy --secrets-file .dev.vars` を実行する
+3. 署名のない Webhook と、トークンのない API へのリクエストに 401 が返ることを確認する
