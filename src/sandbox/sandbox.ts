@@ -9,9 +9,10 @@ import {
   comments,
   deniedOperationsNote,
   fetchFixPrompt,
-  maxFixAttempts,
 } from "../factory/issue-job";
 import type { DeniedOperation, IssueJob, IssueRequest } from "../factory/issue-job";
+import { decide } from "../factory/job-state";
+import type { JobAction, JobEvent, JobState } from "../factory/job-state";
 import { addFixCommit, openPullRequest, quote } from "../factory/publish";
 import type { Checkout } from "../factory/publish";
 
@@ -38,9 +39,7 @@ export const jobKey = "issue-job";
 export const approvalKey = "dependencies-approved";
 export const savedChangesKey = "saved-changes";
 export const approvalDeadlineKey = "approval-deadline";
-// The text of a comment that is not known to have been sent
 export const pendingCommentKey = "pending-comment";
-const approvalTimeLimit = 7 * 24 * 60 * 60 * 1000;
 // Linux rejects a command argument of 128 KiB or more, including its NUL byte.
 export const maxPromptBytes = 128 * 1024 - 1;
 const maxChangedFiles = 100;
@@ -127,7 +126,7 @@ export type Changes =
   | { state: "rejected"; error: string }
   | { state: "ready"; checkout: Checkout; files: Array<ChangedFile> };
 
-// What collectAndPublish saves, so that the pull request can be made after
+// What collectChangesForJob saves, so that the pull request can be made after
 // the container that produced it has stopped.
 type SavedChanges = { checkout: Checkout; files: Array<ChangedFile> };
 
@@ -238,113 +237,132 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   // Called for the label that starts work on an issue
-  async startIssue(request: IssueRequest): Promise<"started" | "ignored"> {
-    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
-
-    if (job && (job.delivery === request.delivery || !["done", "waiting"].includes(job.phase))) {
-      return "ignored";
-    }
-
-    this.deleteSavedChanges();
+  startIssue(request: IssueRequest): Promise<"started" | "ignored"> {
     const branch = `agent/issue-${request.issue}-${crypto.randomUUID().slice(0, 8)}`;
-    const next: IssueJob = { ...request, branch, kind: "create", phase: "queued", fixAttempts: 0 };
-    this.ctx.storage.kv.put(jobKey, next);
-    await this.ctx.storage.setAlarm(Date.now());
-    return "started";
+    return this.handle({ type: "work-requested", request, branch });
   }
 
   // Called when GitHub Actions reports that the checks of a pull request the
   // factory opened have failed.
-  async startFix(request: CheckFailure): Promise<"started" | "ignored"> {
-    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
-
-    // Only a job that finished on this exact branch and commit is fixed. This
-    // keeps a person's own commits on the pull request untouched.
-    if (
-      !job ||
-      job.phase !== "done" ||
-      job.branch !== request.branch ||
-      job.lastCommit !== request.commit
-    ) {
-      return "ignored";
-    }
-
-    if (job.fixAttempts >= maxFixAttempts) {
-      await this.comment(job, comments.couldNotFix(job.prUrl ?? ""));
-      return "ignored";
-    }
-
-    const next: IssueJob = {
-      ...job,
-      kind: "fix",
-      phase: "queued",
-      failedRunId: request.runId,
-      fixAttempts: job.fixAttempts + 1,
-    };
-    this.ctx.storage.kv.put(jobKey, next);
-    await this.ctx.storage.setAlarm(Date.now());
-    return "started";
+  startFix(failure: CheckFailure): Promise<"started" | "ignored"> {
+    return this.handle({ type: "check-failed", failure });
   }
 
-  // The approval holds for one pull request. It can come before the work starts.
   async approveDependencies(approved: boolean): Promise<void> {
-    if (!approved) {
-      this.ctx.storage.kv.delete(approvalKey);
-      return;
-    }
-
-    this.ctx.storage.kv.put(approvalKey, true);
-
-    if (this.ctx.storage.kv.get<IssueJob>(jobKey)?.phase === "waiting") {
-      this.updateJob({ phase: "approved" });
-      await this.ctx.storage.setAlarm(Date.now());
-    }
+    await this.handle({ type: "approval-changed", approved });
   }
 
   async alarm(): Promise<void> {
-    // Before the job is read, because a label can change it during the request.
-    await this.sendPendingComment();
+    await this.handle({ type: "alarm" });
+  }
+
+  // Asks what an event changes, saves it, and then acts on it. Nothing is
+  // awaited between reading the state and setting the alarm, so that no other
+  // event comes in between and storage saves everything in one transaction.
+  private async handle(event: JobEvent): Promise<"started" | "ignored"> {
+    const state = this.readJobState();
+    const decision = decide(state, event, Date.now());
+    this.saveJobState(state, decision.state);
+
+    if (decision.alarm !== undefined) {
+      void this.ctx.storage.setAlarm(decision.alarm);
+    }
+
+    for (const action of decision.actions) {
+      const result = await this.perform(action);
+
+      if (result) {
+        await this.handle(result);
+      }
+    }
+
+    return decision.state.job === state.job ? "ignored" : "started";
+  }
+
+  private readJobState(): JobState {
+    const { kv } = this.ctx.storage;
+    return {
+      job: kv.get<IssueJob>(jobKey),
+      approved: kv.get(approvalKey) === true,
+      hasSavedChanges: kv.get(savedChangesKey) !== undefined,
+      approvalDeadline: kv.get<number>(approvalDeadlineKey),
+      pendingComment: kv.get<string>(pendingCommentKey),
+    };
+  }
+
+  private saveJobState(previous: JobState, next: JobState): void {
+    if (next.job !== previous.job) {
+      this.putOrDelete(jobKey, next.job);
+    }
+
+    if (next.approved !== previous.approved) {
+      this.putOrDelete(approvalKey, next.approved || undefined);
+    }
+
+    if (previous.hasSavedChanges && !next.hasSavedChanges) {
+      this.ctx.storage.kv.delete(savedChangesKey);
+    }
+
+    if (next.approvalDeadline !== previous.approvalDeadline) {
+      this.putOrDelete(approvalDeadlineKey, next.approvalDeadline);
+    }
+
+    if (next.pendingComment !== previous.pendingComment) {
+      this.putOrDelete(pendingCommentKey, next.pendingComment);
+    }
+  }
+
+  private putOrDelete(key: string, value: IssueJob | string | number | true | undefined): void {
+    if (value === undefined) {
+      this.ctx.storage.kv.delete(key);
+    } else {
+      this.ctx.storage.kv.put(key, value);
+    }
+  }
+
+  // Returns the event that reports the result, if the action has one.
+  private async perform(action: JobAction): Promise<JobEvent | undefined> {
     const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
 
-    if (job?.phase === "queued") {
-      return this.startJob(job);
+    if (action.type === "check-task") {
+      const ended = await this.checkTask();
+      return ended && action.reportEnd ? this.readTaskResult() : undefined;
     }
 
-    if (job?.phase === "approved") {
-      return this.publishSavedChanges(job);
+    if (!job) {
+      return undefined;
     }
 
-    if (job?.phase === "waiting") {
-      return this.checkApprovalDeadline();
-    }
-
-    if (job?.phase === "starting" || job?.phase === "publishing") {
-      return this.endJob(comments.interrupted);
-    }
-
-    await this.checkTask(job?.phase === "working" ? job : undefined);
-  }
-
-  // The deadline is re-checked instead of trusted, in case the alarm ever
-  // fires before it. Without a deadline, there are no saved changes to keep.
-  private async checkApprovalDeadline(): Promise<void> {
-    const deadline = this.ctx.storage.kv.get<number>(approvalDeadlineKey) ?? 0;
-
-    if (Date.now() < deadline) {
-      await this.ctx.storage.setAlarm(deadline);
-      return;
-    }
-
-    await this.endJob(comments.approvalExpired);
-  }
-
-  private async checkTask(job: IssueJob | undefined): Promise<void> {
-    if (!this.container.running) {
-      if (job) {
-        await this.finishJob(job);
+    try {
+      switch (action.type) {
+        case "comment":
+          await this.comment(job, action.text);
+          return undefined;
+        case "send-pending-comment":
+          return await this.sendPendingComment(job);
+        case "prepare":
+          return await this.prepare(job);
+        case "start-task":
+          await this.startTask(action.prompt);
+          return { type: "task-started" };
+        case "collect-changes":
+          return await this.collectChangesForJob();
+        case "publish":
+          return await this.publish(job);
+        case "stop-container":
+          await this.stopContainer();
+          return undefined;
       }
+    } catch (error) {
+      console.error(`The action ${action.type} failed`, error);
+      return { type: "operation-failed", error: errorMessage(error) };
+    }
+  }
 
-      return;
+  // Returns whether no task runs any more.
+  private async checkTask(): Promise<boolean> {
+    if (!this.container.running) {
+      return true;
     }
 
     // Code in the sandbox can make the check fail. Then the time limit still
@@ -359,7 +377,7 @@ export class AgentSandbox extends DurableObject<Env> {
 
       if (Date.now() < deadline) {
         await this.ctx.storage.setAlarm(Math.min(Date.now() + taskCheckInterval, deadline));
-        return;
+        return false;
       }
 
       await this.stopTask();
@@ -367,63 +385,10 @@ export class AgentSandbox extends DurableObject<Env> {
 
     this.ctx.storage.kv.delete(taskKey);
     this.ctx.storage.kv.delete(taskDeadlineKey);
-
-    if (job) {
-      await this.finishJob(job);
-    }
+    return true;
   }
 
-  private updateJob(changes: Partial<IssueJob>): void {
-    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
-
-    if (job) {
-      this.ctx.storage.kv.put(jobKey, { ...job, ...changes });
-    }
-  }
-
-  private async startJob(job: IssueJob): Promise<void> {
-    this.updateJob({ phase: "starting" });
-
-    try {
-      const prompt =
-        job.kind === "fix" ? await fetchFixPrompt(this.env, job, maxPromptBytes) : buildPrompt(job);
-
-      if (new TextEncoder().encode(prompt).byteLength > maxPromptBytes) {
-        throw new Error("The issue is too long");
-      }
-
-      // An earlier run can have left files.
-      if (this.container.running) {
-        await this.container.destroy();
-      }
-
-      await this.comment(job, job.kind === "fix" ? comments.fixStarted : comments.started);
-      const clone = await this.cloneRepository(
-        job.repository,
-        job.kind === "fix" ? job.branch : undefined,
-      );
-
-      if (clone.exitCode !== 0) {
-        throw new Error(clone.stderr);
-      }
-
-      // Someone can push to the pull request after its checks failed.
-      if (
-        job.kind === "fix" &&
-        this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit !== job.lastCommit
-      ) {
-        return await this.endJob(comments.branchMoved(job.prUrl ?? ""));
-      }
-
-      await this.startTask(prompt);
-      this.updateJob({ phase: "working" });
-    } catch (error) {
-      console.error("Could not start the work on the issue", error);
-      await this.endJob(comments.failed(errorMessage(error)));
-    }
-  }
-
-  private async finishJob(job: IssueJob): Promise<void> {
+  private async readTaskResult(): Promise<JobEvent> {
     const status = await this.readTask().catch(
       (error: unknown): TaskStatus => ({
         state: "failed",
@@ -431,93 +396,75 @@ export class AgentSandbox extends DurableObject<Env> {
         deniedOperations: [],
       }),
     );
+    return { type: "task-ended", status };
+  }
 
-    if (status.state === "succeeded") {
-      this.updateJob({ result: status.result, deniedOperations: status.deniedOperations });
-      return this.collectAndPublish({
-        ...job,
-        result: status.result,
-        deniedOperations: status.deniedOperations,
-      });
+  private async prepare(job: IssueJob): Promise<JobEvent> {
+    const prompt =
+      job.kind === "fix" ? await fetchFixPrompt(this.env, job, maxPromptBytes) : buildPrompt(job);
+
+    if (new TextEncoder().encode(prompt).byteLength > maxPromptBytes) {
+      throw new Error("The issue is too long");
     }
 
-    await this.endJob(
-      status.state === "failed"
-        ? comments.failed(status.error, status.deniedOperations)
-        : comments.changesLost,
+    // An earlier run can have left files.
+    if (this.container.running) {
+      await this.container.destroy();
+    }
+
+    await this.comment(job, job.kind === "fix" ? comments.fixStarted : comments.started);
+    const clone = await this.cloneRepository(
+      job.repository,
+      job.kind === "fix" ? job.branch : undefined,
     );
-  }
 
-  // Stops the sandbox's processes, reads the changes, saves them so that the
-  // pull request can still be made once the container has stopped, and then
-  // stops the container.
-  private async collectAndPublish(job: IssueJob): Promise<void> {
-    this.updateJob({ phase: "publishing" });
-
-    try {
-      if (!this.container.running) {
-        return await this.endJob(comments.changesLost);
-      }
-
-      // Nothing can change the files between this point and the pull request.
-      if (!(await this.stopProcesses())) {
-        throw new Error("Could not stop the processes in the sandbox");
-      }
-
-      const changes = await this.collectChanges();
-
-      if (changes.state === "no-repository") {
-        return await this.endJob(comments.changesLost);
-      }
-
-      if (changes.state !== "ready") {
-        throw new Error(changes.state === "rejected" ? changes.error : "A task is still running");
-      }
-
-      if (changes.files.length > 0) {
-        this.ctx.storage.kv.put(savedChangesKey, {
-          checkout: changes.checkout,
-          files: changes.files,
-        } satisfies SavedChanges);
-      }
-
-      // Nothing reads the container after this, and a running container costs
-      // money. If this fails, the inactivity timeout stops it.
-      await this.container.destroy().catch((error: unknown) => {
-        console.error("Could not stop the container", error);
-      });
-
-      await this.publishChanges(job, changes);
-    } catch (error) {
-      console.error("Could not publish the work on the issue", error);
-      await this.endJob(comments.failed(errorMessage(error), job.deniedOperations));
+    if (clone.exitCode !== 0) {
+      throw new Error(clone.stderr);
     }
+
+    const commit = this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit;
+    return { type: "prepared", prompt, commit };
   }
 
-  // Runs after an approval, from the changes saved by collectAndPublish. The
-  // container is not used here, so it does not matter whether it is running.
-  private async publishSavedChanges(job: IssueJob): Promise<void> {
-    this.updateJob({ phase: "publishing" });
-
-    try {
-      const changes = this.ctx.storage.kv.get<SavedChanges>(savedChangesKey);
-
-      if (changes === undefined) {
-        return await this.endJob(comments.changesLost);
-      }
-
-      await this.publishChanges(job, changes);
-    } catch (error) {
-      console.error("Could not publish the work on the issue", error);
-      await this.endJob(comments.failed(errorMessage(error), job.deniedOperations));
+  // Stops the sandbox's processes, reads the changes, and saves them so that
+  // the pull request can still be made once the container has stopped.
+  private async collectChangesForJob(): Promise<JobEvent> {
+    if (!this.container.running) {
+      return { type: "collected", found: false };
     }
+
+    // Nothing can change the files between this point and the pull request.
+    if (!(await this.stopProcesses())) {
+      throw new Error("Could not stop the processes in the sandbox");
+    }
+
+    const changes = await this.collectChanges();
+
+    if (changes.state === "no-repository") {
+      return { type: "collected", found: false };
+    }
+
+    if (changes.state !== "ready") {
+      throw new Error(changes.state === "rejected" ? changes.error : "A task is still running");
+    }
+
+    this.ctx.storage.kv.put(savedChangesKey, {
+      checkout: changes.checkout,
+      files: changes.files,
+    } satisfies SavedChanges);
+    return { type: "collected", found: true };
   }
 
-  private async publishChanges(job: IssueJob, changes: SavedChanges): Promise<void> {
-    const result = job.result ?? "";
-    const deniedOperations = job.deniedOperations;
+  // Uses the saved changes, so it does not matter whether the container runs.
+  private async publish(job: IssueJob): Promise<JobEvent> {
+    const changes = this.ctx.storage.kv.get<SavedChanges>(savedChangesKey);
+
+    if (changes === undefined) {
+      throw new Error("There are no saved changes");
+    }
+
     const allowDependencyChanges = this.ctx.storage.kv.get(approvalKey) === true;
-    const published =
+    const result =
       job.kind === "fix"
         ? await addFixCommit(this.env, changes, {
             // GitHub acts on keywords and mentions in a commit message, so it
@@ -527,91 +474,38 @@ export class AgentSandbox extends DurableObject<Env> {
           })
         : await openPullRequest(this.env, changes, {
             title: job.title.trim().slice(0, 256) || `Issue #${job.issue}`,
-            body: `Closes #${job.issue}\n\n${quote(result)}${deniedOperationsNote(deniedOperations)}`,
+            body: `Closes #${job.issue}\n\n${quote(job.result ?? "")}${deniedOperationsNote(job.deniedOperations)}`,
             branch: job.branch,
             allowDependencyChanges,
           });
 
-    if (published.state === "needs-approval") {
-      // The approval can arrive while the changes are collected.
-      if (this.ctx.storage.kv.get(approvalKey) === true) {
-        this.updateJob({ phase: "approved" });
-        await this.ctx.storage.setAlarm(Date.now());
-        return;
-      }
-
-      this.ctx.storage.kv.put(approvalDeadlineKey, Date.now() + approvalTimeLimit);
-      // The alarm for the comment then sets the one for the deadline.
-      this.saveOutcome("waiting", comments.needsApproval(published.paths));
-      await this.sendPendingComment();
-      return;
+    if (result.state === "refused") {
+      throw new Error(result.reason);
     }
 
-    if (published.state === "refused") {
-      throw new Error(published.reason);
-    }
-
-    if (published.state === "no-changes") {
-      return await this.endJob(
-        job.kind === "fix"
-          ? comments.couldNotFix(job.prUrl ?? "", result, deniedOperations)
-          : comments.noChanges(result, deniedOperations),
-      );
-    }
-
-    if (published.state === "opened") {
-      this.updateJob({ prUrl: published.url, lastCommit: published.commit });
-      return await this.endJob(comments.opened(published.url));
-    }
-
-    this.updateJob({ lastCommit: published.commit });
-    await this.endJob(comments.fixCommitted(job.prUrl ?? "", result, deniedOperations));
+    return { type: "published", result };
   }
 
-  private async endJob(text: string): Promise<void> {
-    this.saveOutcome("done", text);
-    this.deleteSavedChanges();
-
-    // When the changes are lost, the next run needs the same approval.
-    if (text !== comments.changesLost) {
-      this.ctx.storage.kv.delete(approvalKey);
-    }
-
-    // Nothing reads the container after this, and a running container costs
-    // money. If this fails, the inactivity timeout stops it.
+  // A running container costs money. If this fails, the inactivity timeout
+  // stops it.
+  private async stopContainer(): Promise<void> {
     if (this.container.running) {
       await this.container.destroy().catch((error: unknown) => {
         console.error("Could not stop the container", error);
       });
     }
-
-    await this.sendPendingComment();
   }
 
-  // Saves the phase, the comment about it, and an alarm in one transaction, so
-  // that a restart at any point does not lose the comment. Storage makes writes
-  // atomic only when nothing is awaited between them, so this is not async.
-  private saveOutcome(phase: "done" | "waiting", text: string): void {
-    this.updateJob({ phase });
-    this.ctx.storage.kv.put(pendingCommentKey, text);
-    void this.ctx.storage.setAlarm(Date.now());
-  }
-
-  // Only alarm handlers call this, and they never overlap, so the saved comment
+  // Only alarm handlers do this, and they never overlap, so the saved comment
   // cannot change while it is sent. A restart after the request can repeat it.
-  private async sendPendingComment(): Promise<void> {
+  private async sendPendingComment(job: IssueJob): Promise<JobEvent> {
     const text = this.ctx.storage.kv.get<string>(pendingCommentKey);
-    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
 
-    if (text !== undefined && job) {
+    if (text !== undefined) {
       await this.comment(job, text);
-      this.ctx.storage.kv.delete(pendingCommentKey);
     }
-  }
 
-  private deleteSavedChanges(): void {
-    this.ctx.storage.kv.delete(savedChangesKey);
-    this.ctx.storage.kv.delete(approvalDeadlineKey);
+    return { type: "comment-finished" };
   }
 
   // A comment that fails must not repeat or stop the work.
