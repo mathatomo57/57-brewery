@@ -15,12 +15,18 @@ export type IssueRequest = {
 // A limit on automatic fixes for the checks of one pull request
 export const maxFixAttempts = 2;
 
+// A kind of operation that the auto mode classifier denied, and how many
+// times. Work can continue after a denial, so this does not mean the task
+// failed.
+export type DeniedOperation = { tool: string; count: number };
+
 type IssueJobBase = IssueRequest & {
 	branch: string;
 	// "starting" and "publishing" do not repeat. If an alarm finds one of them,
 	// the previous alarm was interrupted.
 	phase: "queued" | "starting" | "working" | "waiting" | "approved" | "publishing" | "done";
 	result?: string;
+	deniedOperations?: Array<DeniedOperation>;
 	prUrl?: string;
 	// The commit that the factory made most recently on this branch, so that a
 	// later check failure can be matched to it instead of a commit a person made
@@ -98,23 +104,37 @@ export async function fetchFixPrompt(
 
 const retryHint = "もう一度実行するには、`agent` ラベルを外してから付け直してください。";
 
+// Reports operations that the auto mode classifier denied during the task,
+// so a person can notice them. A denial does not stop the task by itself, so
+// this is informational, not an error.
+export function deniedOperationsNote(denied: Array<DeniedOperation> | undefined): string {
+	if (denied === undefined || denied.length === 0) {
+		return "";
+	}
+
+	const lines = denied.map(({ tool, count }) => `${tool}: ${count}件`).join("\n");
+	return `\n\nauto modeが拒否した操作があります(作業はそのまま続きました)。\n\n${quote(lines)}`;
+}
+
 export const comments = {
 	started: "作業を始めました。終わったら、このIssueにコメントします。",
 	fixStarted: "検査の失敗を直しています。終わったら、このIssueにコメントします。",
 	opened: (url: string) => `PRを作成しました: ${url}`,
-	fixCommitted: (url: string, result: string) => `修正を追加しました: ${url}\n\n${quote(result)}`,
-	couldNotFix: (url: string, result?: string) =>
-		`検査の失敗を自動では直せませんでした。PRを確認してください: ${url}${result === undefined ? "" : `\n\n${quote(result)}`}`,
+	fixCommitted: (url: string, result: string, denied?: Array<DeniedOperation>) =>
+		`修正を追加しました: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	couldNotFix: (url: string, result?: string, denied?: Array<DeniedOperation>) =>
+		`検査の失敗を自動では直せませんでした。PRを確認してください: ${url}${result === undefined ? "" : `\n\n${quote(result)}`}${deniedOperationsNote(denied)}`,
 	branchMoved: (url: string) =>
 		`PRに新しいコミットがあるため、自動修正をやめました: ${url}`,
-	noChanges: (result: string) =>
-		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}\n\n${retryHint}`,
+	noChanges: (result: string, denied?: Array<DeniedOperation>) =>
+		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint}`,
 	needsApproval: (paths: Array<string>) =>
 		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
 	changesLost: `保存した変更が見つからないため、PRを作成できませんでした。${retryHint}`,
 	approvalExpired: `承認を7日待ちましたが付かなかったため、保存していた変更を削除しました。${retryHint}`,
 	interrupted: `処理が途中で中断しました。PRの状態を確認してください。${retryHint}`,
-	failed: (reason: string) => `作業に失敗しました。\n\n${quote(reason)}\n\n${retryHint}`,
+	failed: (reason: string, denied?: Array<DeniedOperation>) =>
+		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint}`,
 };
 
 export async function commentOnIssue(env: Env, issue: number, body: string): Promise<void> {

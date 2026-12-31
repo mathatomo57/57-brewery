@@ -7,10 +7,11 @@ import {
   buildPrompt,
   commentOnIssue,
   comments,
+  deniedOperationsNote,
   fetchFixPrompt,
   maxFixAttempts,
 } from "../factory/issue-job";
-import type { IssueJob, IssueRequest } from "../factory/issue-job";
+import type { DeniedOperation, IssueJob, IssueRequest } from "../factory/issue-job";
 import { addFixCommit, openPullRequest, quote } from "../factory/publish";
 import type { Checkout } from "../factory/publish";
 
@@ -83,6 +84,7 @@ exit 1`;
 const timedOutStatus: TaskStatus = {
   state: "failed",
   error: `The task was stopped after ${taskTimeLimit / 60_000} minutes`,
+  deniedOperations: [],
 };
 
 const ResultEvent = z.object({
@@ -90,14 +92,18 @@ const ResultEvent = z.object({
   subtype: z.string(),
   is_error: z.boolean(),
   result: z.string().optional(),
+  // Present on claude 2.1.308, confirmed by running `claude` in this
+  // environment with --permission-mode auto --permission-prompts none,
+  // since the referenced docs do not show the shape of a denial.
+  permission_denials: z.array(z.object({ tool_name: z.string() })).optional(),
 });
 
 export type TaskStatus =
   | { state: "none" }
   | { state: "running" }
   | { state: "lost" }
-  | { state: "succeeded"; result: string }
-  | { state: "failed"; error: string };
+  | { state: "succeeded"; result: string; deniedOperations: Array<DeniedOperation> }
+  | { state: "failed"; error: string; deniedOperations: Array<DeniedOperation> };
 
 export type CommandResult = {
   exitCode: number;
@@ -209,7 +215,7 @@ export class AgentSandbox extends DurableObject<Env> {
       }
 
       await this.container.exec(
-        ["/bin/sh", "-c", taskScript, "agent", taskDirectory, ...this.agentCommand(prompt)],
+        ["/bin/sh", "-c", taskScript, "agent", taskDirectory, ...agentCommand(prompt, this.env.MODEL)],
         {
           cwd: repositoryDirectory,
           env: { ...trustEnv, ...this.agentEnv() },
@@ -411,17 +417,27 @@ export class AgentSandbox extends DurableObject<Env> {
 
   private async finishJob(job: IssueJob): Promise<void> {
     const status = await this.readTask().catch(
-      (error: unknown): TaskStatus => ({ state: "failed", error: errorMessage(error) }),
+      (error: unknown): TaskStatus => ({
+        state: "failed",
+        error: errorMessage(error),
+        deniedOperations: [],
+      }),
     );
 
     if (status.state === "succeeded") {
-      this.updateJob({ result: status.result });
-      return this.collectAndPublish({ ...job, result: status.result });
+      this.updateJob({ result: status.result, deniedOperations: status.deniedOperations });
+      return this.collectAndPublish({
+        ...job,
+        result: status.result,
+        deniedOperations: status.deniedOperations,
+      });
     }
 
     await this.endJob(
       job,
-      status.state === "failed" ? comments.failed(status.error) : comments.changesLost,
+      status.state === "failed"
+        ? comments.failed(status.error, status.deniedOperations)
+        : comments.changesLost,
     );
   }
 
@@ -467,7 +483,7 @@ export class AgentSandbox extends DurableObject<Env> {
       await this.publishChanges(job, changes);
     } catch (error) {
       console.error("Could not publish the work on the issue", error);
-      await this.endJob(job, comments.failed(errorMessage(error)));
+      await this.endJob(job, comments.failed(errorMessage(error), job.deniedOperations));
     }
   }
 
@@ -486,12 +502,13 @@ export class AgentSandbox extends DurableObject<Env> {
       await this.publishChanges(job, changes);
     } catch (error) {
       console.error("Could not publish the work on the issue", error);
-      await this.endJob(job, comments.failed(errorMessage(error)));
+      await this.endJob(job, comments.failed(errorMessage(error), job.deniedOperations));
     }
   }
 
   private async publishChanges(job: IssueJob, changes: SavedChanges): Promise<void> {
     const result = job.result ?? "";
+    const deniedOperations = job.deniedOperations;
     const allowDependencyChanges = this.ctx.storage.kv.get(approvalKey) === true;
     const published =
       job.kind === "fix"
@@ -503,7 +520,7 @@ export class AgentSandbox extends DurableObject<Env> {
           })
         : await openPullRequest(this.env, changes, {
             title: job.title.trim().slice(0, 256) || `Issue #${job.issue}`,
-            body: `Closes #${job.issue}\n\n${quote(result)}`,
+            body: `Closes #${job.issue}\n\n${quote(result)}${deniedOperationsNote(deniedOperations)}`,
             branch: job.branch,
             allowDependencyChanges,
           });
@@ -531,7 +548,9 @@ export class AgentSandbox extends DurableObject<Env> {
     if (published.state === "no-changes") {
       return await this.endJob(
         job,
-        job.kind === "fix" ? comments.couldNotFix(job.prUrl ?? "", result) : comments.noChanges(result),
+        job.kind === "fix"
+          ? comments.couldNotFix(job.prUrl ?? "", result, deniedOperations)
+          : comments.noChanges(result, deniedOperations),
       );
     }
 
@@ -541,7 +560,7 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     this.updateJob({ lastCommit: published.commit });
-    await this.endJob(job, comments.fixCommitted(job.prUrl ?? "", result));
+    await this.endJob(job, comments.fixCommitted(job.prUrl ?? "", result, deniedOperations));
   }
 
   private async endJob(job: IssueJob, text: string): Promise<void> {
@@ -683,22 +702,6 @@ export class AgentSandbox extends DurableObject<Env> {
     }
   }
 
-  private agentCommand(prompt: string): Array<string> {
-    return [
-      "claude",
-      "--print",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--dangerously-skip-permissions",
-      "--no-session-persistence",
-      "--model",
-      this.env.MODEL,
-      "--",
-      prompt,
-    ];
-  }
-
   private agentEnv(): Record<string, string> {
     return {
       ANTHROPIC_BASE_URL: `https://gateway.ai.cloudflare.com/v1/${this.env.AI_GATEWAY_ACCOUNT_ID}/${this.env.AI_GATEWAY_ID}/anthropic`,
@@ -815,14 +818,17 @@ export class AgentSandbox extends DurableObject<Env> {
       return {
         state: "failed",
         error: `claude exited with ${exitCode}: ${stderr.slice(-2000)}`,
+        deniedOperations: [],
       };
     }
 
+    const deniedOperations = summarizeDenials(result.permission_denials ?? []);
+
     if (result.is_error) {
-      return { state: "failed", error: result.result ?? result.subtype };
+      return { state: "failed", error: result.result ?? result.subtype, deniedOperations };
     }
 
-    return { state: "succeeded", result: result.result ?? "" };
+    return { state: "succeeded", result: result.result ?? "", deniedOperations };
   }
 
   private async readOptionalText(path: string): Promise<string | undefined> {
@@ -890,8 +896,42 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 }
 
+// auto mode lets a classifier deny risky operations before they run, instead
+// of skipping permission checks entirely. --permission-prompts none denies,
+// rather than asks, anything that would otherwise prompt a person.
+export function agentCommand(prompt: string, model: string): Array<string> {
+  return [
+    "claude",
+    "--print",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    "auto",
+    "--permission-prompts",
+    "none",
+    "--no-session-persistence",
+    "--model",
+    model,
+    "--",
+    prompt,
+  ];
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function summarizeDenials(
+  denials: Array<{ tool_name: string }>,
+): Array<DeniedOperation> {
+  const counts = new Map<string, number>();
+
+  for (const { tool_name } of denials) {
+    counts.set(tool_name, (counts.get(tool_name) ?? 0) + 1);
+  }
+
+  return [...counts.entries()].map(([tool, count]) => ({ tool, count }));
 }
 
 function parseResultEvent(line: string): z.infer<typeof ResultEvent> | undefined {
