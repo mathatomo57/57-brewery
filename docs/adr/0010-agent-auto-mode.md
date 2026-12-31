@@ -1,15 +1,15 @@
 ---
 type: Architecture Decision
 title: "0010 作業場の Claude Code を auto mode で動かす"
-description: "--dangerously-skip-permissions をやめ、--permission-mode auto と --permission-prompts none で、危険な操作を判定モデルが実行の前に拒否できるようにする。"
+description: 権限の確認をすべて省く設定をやめ、危険な操作を判定モデルが実行の前に拒否できるようにする。
 tags: [security]
 status: stable
 x-ai-factory-decided: "2026-12-31"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T02:10:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T02:09:22Z" }
 sources:
-  - id: issue-21
-    resource: https://github.com/mathatomo57/57-brewery/issues/21
+  - id: issue-29
+    resource: https://github.com/mathatomo57/57-brewery/issues/29
     title: コンテナの Claude Code を auto mode で動かす
   - id: permission-modes
     resource: https://code.claude.com/docs/en/permission-modes.md
@@ -51,13 +51,17 @@ PR やコメントに載せる件数は、後者の `tool_name` を数えて作�
 - 通信の制限をゆるめること
 - 判定の規則を変えること
 
+## 作業場で確認したこと
+
+2026-12-31 に、ファクトリーのコンテナで auto mode の `claude` を動かし、AI Gateway のログを読みました。`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` は設定したままです。
+
+- auto mode は AI Gateway を通して動き、`apt-get install` を拒否した
+- 判定の指定は、Claude Code のふだんのリクエストの `safeguards` に入る。判定のための別のリクエストは、ログになかった
+- `~/.claude/settings.json` に `bypassPermissions` を書く操作は許可された。判定で防げない操作があるため、通信の制限が引き続き必要になる
+
 ## 確認できなかったこと
 
-デプロイしたあとに人が確認します。
-
-- `ANTHROPIC_BASE_URL` で AI Gateway を通したときに auto mode が動くか。判定のリクエストも AI Gateway を通るか
-- 判定にかかる費用と時間
-- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` が判定に影響するか
+Issue の作業を auto mode で最後まで進めたときの費用と時間は、まだ分かりません。デプロイしたあとに人が確認します。
 
 次のどれかに当てはまれば、`--dangerously-skip-permissions` に戻します。
 
@@ -68,4 +72,4 @@ PR やコメントに載せる件数は、後者の `tool_name` を数えて作�
 ## 結果
 
 - 判定が誤って拒否した操作があっても、Claude Code は作業を続けるため、人は PR やコメントで気づいてから対応します
-- 判定のリクエストが増える分、費用と時間が増えるおそれがあります。デプロイ後の確認で費用と時間を見ます
+- 判定の分、費用と時間が増えるおそれがあります
