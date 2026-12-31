@@ -10,3 +10,4 @@
 * [0008 PR の検査は GitHub Actions で行い、ファクトリーには変更させない](0008-checks-outside-factory.md) - テスト、型チェック、lint は GitHub Actions で実行し、検査の設定は人が管理する。
 * [0009 検査に失敗した PR を 2 回まで自動で直す](0009-fix-failed-checks.md) - GitHub Actions の検査が失敗した PR を、同じブランチで直し、1 つの依頼につき 2 回までコミットを追加する。
 * [0010 作業場の Claude Code を auto mode で動かす](0010-agent-auto-mode.md) - 権限の確認をすべて省く設定をやめ、危険な操作を判定モデルが実行の前に拒否できるようにする。
+* [0011 1 つのファクトリーで複数のリポジトリを扱う](0011-several-repositories.md) - 対象リポジトリを一覧で決め、作業場をリポジトリと Issue の組ごとに分ける。

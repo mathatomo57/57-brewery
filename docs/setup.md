@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T00:00:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:09:01Z" }
 ---
 
 # 画面で行う設定
@@ -37,6 +37,18 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 - 受け取るイベントは Issues と Workflow run
 - Webhook の URL は `https://<Worker のドメイン>/github/webhook`。Secret は `GITHUB_WEBHOOK_SECRET` と同じ値にする
 - 権限を増やしたときは、インストール先での承認も必要になる
+
+## リポジトリを追加する
+
+[ADR 0011](adr/0011-several-repositories.md) で決めた、対象リポジトリを増やす手順です。
+
+1. GitHub App のインストール先の設定で、リポジトリへのアクセスを許可する
+2. リポジトリに `agent` と `allow-deps` のラベルを作る
+3. [`cloudflare.config.ts`](../cloudflare.config.ts) の `GITHUB_REPOSITORIES` に追加し、デプロイする
+4. PR で検査を実行する `.github/workflows/check.yml` を用意する。別の名前では自動修正が動かない
+5. ビルドやテストの方法を、リポジトリの `CLAUDE.md` に書く
+
+インストール時のスクリプトと、npm 以外からのダウンロードが必要なビルドは、作業場では動きません。
 
 ## シークレット
 

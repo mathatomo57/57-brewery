@@ -24,7 +24,7 @@ export default defineConfig({
 				bindings: {
 					API_TOKEN: "test-api-token",
 					AI_GATEWAY_TOKEN: "test-gateway-token",
-					GITHUB_REPOSITORY: "test-owner/test-repo",
+					GITHUB_REPOSITORIES: "test-owner/test-repo test-owner/second-repo",
 					GITHUB_APP_CLIENT_ID: "test-client-id",
 					GITHUB_OWNER_ID: "1001",
 					GITHUB_WEBHOOK_SECRET: "test-webhook-secret",

@@ -18,7 +18,7 @@ beforeEach(() => {
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
 
-		if (request.url === `${api}/repos/test-owner/test-repo/installation`) {
+		if (/^\/repos\/test-owner\/[^/]+\/installation$/.test(new URL(request.url).pathname)) {
 			minted.push("lookup");
 			return Response.json({ id: 42 }, { status: lookupStatus });
 		}
@@ -37,17 +37,17 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-// With no `allowGitHub`, github.com is unreachable. Most tests pass it
+// With no `repository`, github.com is unreachable. Most tests pass it
 // explicitly, because that is the state AgentSandbox keeps while a clone is
 // safe to make.
 function send(
 	url: string,
 	method = "GET",
 	headers?: HeadersInit,
-	allowGitHub?: boolean,
+	allowed?: string,
 ): Promise<Response> {
 	const outbound =
-		allowGitHub === undefined ? exports.Outbound : exports.Outbound({ props: { allowGitHub } });
+		allowed === undefined ? exports.Outbound : exports.Outbound({ props: { repository: allowed } });
 	return outbound.fetch(new Request(url, { method, headers }));
 }
 
@@ -67,7 +67,7 @@ describe("Outbound", () => {
 		["GET", `${repository}${discovery}`],
 		["POST", `${repository}/git-upload-pack`],
 	])("adds a read-only token to %s %s", async (method, url) => {
-		expect((await send(url, method, undefined, true)).status).toBe(200);
+		expect((await send(url, method, undefined, "test-owner/test-repo")).status).toBe(200);
 		expect(sent).toHaveLength(1);
 		expect(sent[0].headers.get("authorization")).toBe(
 			`Basic ${btoa("x-access-token:short-lived-token")}`,
@@ -83,19 +83,28 @@ describe("Outbound", () => {
 		`https://github.com/octocat/Hello-World.git${discovery}`,
 		`https://github.com/test-owner/test-repo-2.git${discovery}`,
 	])("blocks a clone of %s even when github.com is reachable", async (url) => {
-		expect((await send(url, "GET", undefined, true)).status).toBe(403);
+		expect((await send(url, "GET", undefined, "test-owner/test-repo")).status).toBe(403);
 		expect(sent).toHaveLength(0);
 		expect(minted).toHaveLength(0);
 	});
 
-	it("blocks a clone of GITHUB_REPOSITORY when allowGitHub is not passed", async () => {
+	it("blocks every clone when no repository is passed", async () => {
 		expect((await send(`${repository}${discovery}`)).status).toBe(403);
 		expect(sent).toHaveLength(0);
 		expect(minted).toHaveLength(0);
 	});
 
-	it("blocks a clone of GITHUB_REPOSITORY when github.com is stopped", async () => {
-		expect((await send(`${repository}${discovery}`, "GET", undefined, false)).status).toBe(403);
+	it("blocks a clone of another repository of the factory", async () => {
+		const url = `https://github.com/test-owner/second-repo.git${discovery}`;
+		expect((await send(url, "GET", undefined, "test-owner/test-repo")).status).toBe(403);
+		expect(sent).toHaveLength(0);
+		expect((await send(url, "GET", undefined, "test-owner/second-repo")).status).toBe(200);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("blocks a clone of a repository that is not in GITHUB_REPOSITORIES", async () => {
+		const url = `https://github.com/octocat/Hello-World.git${discovery}`;
+		expect((await send(url, "GET", undefined, "octocat/Hello-World")).status).toBe(403);
 		expect(sent).toHaveLength(0);
 		expect(minted).toHaveLength(0);
 	});
@@ -116,7 +125,7 @@ describe("Outbound", () => {
 		["GET", `https://github.com.example.com/test-owner/test-repo.git${discovery}`],
 		["GET", `http://github.com/test-owner/test-repo.git${discovery}`],
 	])("blocks %s %s", async (method, url) => {
-		expect((await send(url, method, undefined, true)).status).toBe(403);
+		expect((await send(url, method, undefined, "test-owner/test-repo")).status).toBe(403);
 		expect(sent).toHaveLength(0);
 		expect(minted).toHaveLength(0);
 	});
@@ -124,7 +133,7 @@ describe("Outbound", () => {
 	it("sends nothing to the repository when GitHub refuses the app", async () => {
 		lookupStatus = 404;
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		expect((await send(`${repository}${discovery}`, "GET", undefined, true)).status).toBe(502);
+		expect((await send(`${repository}${discovery}`, "GET", undefined, "test-owner/test-repo")).status).toBe(502);
 		expect(sent).toHaveLength(0);
 	});
 });
