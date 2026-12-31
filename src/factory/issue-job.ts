@@ -5,6 +5,8 @@ import { callGitHub } from "../github/github-api";
 import { createToken, quote } from "./publish";
 
 export type IssueRequest = {
+	// One of GITHUB_REPOSITORIES
+	repository: string;
 	issue: number;
 	title: string;
 	body: string;
@@ -97,8 +99,8 @@ export async function fetchFixPrompt(
 	job: IssueJob & { kind: "fix" },
 	maxBytes: number,
 ): Promise<string> {
-	const token = await createToken(env, { actions: "read" });
-	const steps = await readFailedSteps(token, env.GITHUB_REPOSITORY, job.failedRunId);
+	const token = await createToken(env, job.repository, { actions: "read" });
+	const steps = await readFailedSteps(token, job.repository, job.failedRunId);
 	return buildFixPrompt(job, steps, maxBytes);
 }
 
@@ -137,12 +139,16 @@ export const comments = {
 		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint}`,
 };
 
-export async function commentOnIssue(env: Env, issue: number, body: string): Promise<void> {
-	const token = await createToken(env, { issues: "write" });
+export async function commentOnIssue(
+	env: Env,
+	{ repository, issue }: Pick<IssueRequest, "repository" | "issue">,
+	body: string,
+): Promise<void> {
+	const token = await createToken(env, repository, { issues: "write" });
 	await callGitHub(
 		token,
 		"POST",
-		`/repos/${env.GITHUB_REPOSITORY}/issues/${issue}/comments`,
+		`/repos/${repository}/issues/${issue}/comments`,
 		z.unknown(),
 		{ body },
 	);

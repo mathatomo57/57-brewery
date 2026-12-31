@@ -31,6 +31,8 @@ const taskTimedOutKey = "task-timed-out";
 // set, github.com stays unreachable, including across a Durable Object
 // restart. A new container clears it, so a clone can reach github.com again.
 const taskStartedKey = "task-started";
+// The repository that the running container can clone
+const repositoryKey = "repository";
 const checkoutKey = "checkout";
 export const jobKey = "issue-job";
 export const approvalKey = "dependencies-approved";
@@ -151,6 +153,8 @@ export class AgentSandbox extends DurableObject<Env> {
 
   async cloneRepository(repository: string, ref: string | undefined): Promise<CommandResult> {
     await this.startSandbox();
+    this.ctx.storage.kv.put(repositoryKey, repository);
+    await this.setGitHubAccess();
     const branch = ref === undefined ? [] : ["--branch", ref];
 
     const result = await this.run(
@@ -208,7 +212,7 @@ export class AgentSandbox extends DurableObject<Env> {
       this.ctx.storage.kv.put(taskStartedKey, true);
 
       try {
-        await this.setGitHubAccess(false);
+        await this.setGitHubAccess();
       } catch (error) {
         this.ctx.storage.kv.delete(taskStartedKey);
         throw error;
@@ -391,7 +395,7 @@ export class AgentSandbox extends DurableObject<Env> {
 
       await this.comment(job, job.kind === "fix" ? comments.fixStarted : comments.started);
       const clone = await this.cloneRepository(
-        this.env.GITHUB_REPOSITORY,
+        job.repository,
         job.kind === "fix" ? job.branch : undefined,
       );
 
@@ -592,7 +596,7 @@ export class AgentSandbox extends DurableObject<Env> {
   private async comment(job: IssueJob, text: string): Promise<void> {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        await commentOnIssue(this.env, job.issue, text);
+        await commentOnIssue(this.env, job, text);
         return;
       } catch (error) {
         console.error("Could not comment on the issue", error);
@@ -737,6 +741,7 @@ export class AgentSandbox extends DurableObject<Env> {
       this.ctx.storage.kv.delete(taskDeadlineKey);
       this.ctx.storage.kv.delete(taskTimedOutKey);
       this.ctx.storage.kv.delete(taskStartedKey);
+      this.ctx.storage.kv.delete(repositoryKey);
       this.container.start({
         image: this.container.images.agent,
         instance: "standard-1",
@@ -749,7 +754,7 @@ export class AgentSandbox extends DurableObject<Env> {
       // its interception target instead of adding another. A task that
       // already started stays blocked from github.com, even across this
       // restart.
-      await this.setGitHubAccess(this.ctx.storage.kv.get(taskStartedKey) !== true);
+      await this.setGitHubAccess();
       await this.container.setInactivityTimeout(inactivityTimeout);
     } catch (error) {
       // The next request starts a new container.
@@ -758,8 +763,13 @@ export class AgentSandbox extends DurableObject<Env> {
     }
   }
 
-  private async setGitHubAccess(allowGitHub: boolean): Promise<void> {
-    const outbound = this.ctx.exports.Outbound({ props: { allowGitHub } });
+  // Allows only the repository to clone, and nothing once a task has started.
+  private async setGitHubAccess(): Promise<void> {
+    const repository =
+      this.ctx.storage.kv.get(taskStartedKey) === true
+        ? undefined
+        : this.ctx.storage.kv.get<string>(repositoryKey);
+    const outbound = this.ctx.exports.Outbound({ props: { repository } });
     await this.container.interceptAllOutboundHttp(outbound);
     await this.container.interceptOutboundHttps("*", outbound);
   }

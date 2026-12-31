@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import { buildFixPrompt } from "../src/factory/issue-job";
 
-const request = { issue: 1, title: "タイトル", body: "本文", delivery: "1" };
+const request = {
+	repository: "test-owner/test-repo",
+	issue: 1,
+	title: "タイトル",
+	body: "本文",
+	delivery: "1",
+};
 
 describe("buildFixPrompt", () => {
 	it("keeps the end of a long log, where the error is", () => {

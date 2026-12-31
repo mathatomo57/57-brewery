@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { findRepository } from "../github/repositories";
 
 const startLabel = "agent";
 const approvalLabel = "allow-deps";
@@ -33,6 +34,12 @@ const WorkflowRunEvent = z.object({
 	}),
 	repository: z.object({ full_name: z.string() }),
 });
+
+// Issue numbers repeat between repositories, so the name needs both. The API
+// does not accept "/" or "#" in a name, so it cannot reach these sandboxes.
+export function sandboxName(repository: string, issue: number | string): string {
+	return `${repository.toLowerCase()}#${issue}`;
+}
 
 async function hasValidSignature(
 	payload: ArrayBuffer,
@@ -101,6 +108,7 @@ export async function handleWebhook(
 	if (eventName === "workflow_run") {
 		const event = parseWorkflowRunEvent(payload);
 		const match = event ? headBranch.exec(event.workflow_run.head_branch) : null;
+		const repository = event && findRepository(env, event.repository.full_name);
 
 		if (
 			!event ||
@@ -108,13 +116,13 @@ export async function handleWebhook(
 			event.workflow_run.conclusion !== "failure" ||
 			event.workflow_run.event !== "pull_request" ||
 			event.workflow_run.path !== checkWorkflowPath ||
-			event.repository.full_name.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase() ||
+			!repository ||
 			!match
 		) {
 			return new Response("Ignored");
 		}
 
-		const sandbox = ctx.exports.AgentSandbox.getByName(`issue-${match[1]}`);
+		const sandbox = ctx.exports.AgentSandbox.getByName(sandboxName(repository, match[1]));
 		const state = await sandbox.startFix({
 			runId: event.workflow_run.id,
 			branch: event.workflow_run.head_branch,
@@ -125,6 +133,7 @@ export async function handleWebhook(
 
 	const delivery = request.headers.get("x-github-delivery");
 	const event = eventName === "issues" ? parseLabelEvent(payload) : undefined;
+	const repository = event && findRepository(env, event.repository.full_name);
 
 	// The text of the issue becomes the prompt, so only the owner can start
 	// work. The app is also installed on other repositories.
@@ -133,7 +142,7 @@ export async function handleWebhook(
 		!delivery ||
 		event.sender.type !== "User" ||
 		String(event.sender.id) !== env.GITHUB_OWNER_ID ||
-		event.repository.full_name.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase() ||
+		!repository ||
 		event.issue.state !== "open" ||
 		event.issue.pull_request
 	) {
@@ -141,7 +150,7 @@ export async function handleWebhook(
 	}
 
 	const { action, issue, label } = event;
-	const sandbox = ctx.exports.AgentSandbox.getByName(`issue-${issue.number}`);
+	const sandbox = ctx.exports.AgentSandbox.getByName(sandboxName(repository, issue.number));
 
 	if (label.name === approvalLabel) {
 		await sandbox.approveDependencies(action === "labeled");
@@ -150,6 +159,7 @@ export async function handleWebhook(
 
 	if (label.name === startLabel && action === "labeled") {
 		const state = await sandbox.startIssue({
+			repository,
 			issue: issue.number,
 			title: issue.title,
 			body: issue.body ?? "",

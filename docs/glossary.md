@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T01:32:29Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:09:01Z" }
 ---
 
 # 用語集
@@ -18,7 +18,8 @@ generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T01:32:29Z" }
 | 依頼 | 作業のきっかけになる Issue。ラベルを付けた時点のタイトルと本文を指示に使う | `IssueRequest` |
 | オーナー | 作業の開始と承認ができる、ただ 1 人の GitHub ユーザー | `GITHUB_OWNER_ID` |
 | 実行 | 1 つの依頼に対する 1 回分の作業。開始から報告まで | `IssueJob` |
-| 作業場 | 1 つのコンテナと、それを操作する Durable Object | `AgentSandbox` |
+| 対象リポジトリ | ファクトリーが作業するリポジトリ。一覧にないリポジトリの通知は無視する | `GITHUB_REPOSITORIES` |
+| 作業場 | 1 つのコンテナと、それを操作する Durable Object。リポジトリと Issue の組ごとに 1 つ | `AgentSandbox` |
 | タスク | 作業場で Claude Code を 1 回動かすこと。上限は 30 分 | `startTask`、`TaskStatus` |
 | チェックアウト | clone したリポジトリ、ブランチ、コミットの記録。変更を比べる基準になる | `Checkout` |
 | 変更 | チェックアウトのコミットと比べて、追加、編集、削除されたファイル | `ChangedFile` |

@@ -2,6 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
+import { sandboxName } from "../src/entry/webhook";
 import type { IssueJob } from "../src/factory/issue-job";
 import {
 	approvalDeadlineKey,
@@ -73,7 +74,8 @@ async function label(issue: number, options: EventOptions = {}): Promise<Respons
 	});
 }
 
-const sandboxFor = (issue: number) => exports.AgentSandbox.getByName(`issue-${issue}`);
+const sandboxFor = (issue: number, repository = "test-owner/test-repo") =>
+	exports.AgentSandbox.getByName(sandboxName(repository, issue));
 
 function stored<T>(issue: number, key: string): Promise<T | undefined> {
 	return runInDurableObject(sandboxFor(issue), (_instance, state) => state.storage.kv.get<T>(key));
@@ -139,7 +141,10 @@ beforeEach(() => {
 
 		if (url.hostname === "github.com") {
 			// A small public repository stands in for the configured one.
-			url.pathname = url.pathname.replace("/test-owner/test-repo.git", "/octocat/Hello-World.git");
+			url.pathname = url.pathname.replace(
+				/^\/test-owner\/(test|second)-repo\.git/,
+				"/octocat/Hello-World.git",
+			);
 			const headers = new Headers(request.headers);
 			headers.delete("authorization");
 			return realFetch(new Request(url, new Request(request, { headers })));
@@ -290,6 +295,7 @@ function jobFor(
 	overrides: { branch: string; lastCommit: string; phase?: IssueJob["phase"] },
 ): IssueJob {
 	return {
+		repository: "test-owner/test-repo",
 		issue,
 		title: "タイトル",
 		body: "本文",
@@ -455,6 +461,39 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		expect(comments(15).at(-1)).toContain("Bash: 1件");
 	}, 60_000);
 
+	it("keeps the same issue number of two repositories apart", async () => {
+		const second = sandboxFor(16, "test-owner/second-repo");
+		await label(16, { repository: "Test-Owner/Second-Repo" });
+		await vi.waitFor(
+			async () =>
+				expect(
+					await runInDurableObject(
+						second,
+						(_instance, state) => state.storage.kv.get<IssueJob>(jobKey)?.phase,
+					),
+				).toBe("working"),
+			{ timeout: 30_000, interval: 200 },
+		);
+		expect(await stored(16, jobKey)).toBeUndefined();
+
+		await runInDurableObject(second, async (_instance, state) => {
+			const process = await state.container?.exec([
+				"/bin/sh",
+				"-c",
+				`kill -s KILL -- -1; sleep 0.3; echo hi >/workspace/repo/new.txt
+				printf '%s\\n' "$1" >/workspace/task/stdout.log; echo 0 >/workspace/task/exit-code`,
+				"finish",
+				JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done" }),
+			]);
+			expect((await process?.output())?.exitCode).toBe(0);
+		});
+		await runDurableObjectAlarm(second);
+		await vi.waitFor(() => expect(comments(16)).toHaveLength(2));
+		expect(pullRequests().map(({ path }) => path)).toEqual(["/repos/test-owner/second-repo/pulls"]);
+		// Nothing goes to the other repository.
+		expect(sent.filter(({ path }) => path.includes("test-repo"))).toHaveLength(0);
+	}, 60_000);
+
 	it("reports lost changes and keeps the approval for the next run", async () => {
 		await label(4);
 		await waitForPhase(4, "working");
@@ -519,6 +558,7 @@ describe("work on an issue", { tags: ["container"] }, () => {
 	it("reports work that was interrupted and does not repeat it", async () => {
 		await runInDurableObject(sandboxFor(5), async (_instance, state) => {
 			state.storage.kv.put(jobKey, {
+				repository: "test-owner/test-repo",
 				issue: 5,
 				title: "",
 				body: "",

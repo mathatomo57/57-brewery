@@ -6,7 +6,7 @@ tags: [security, network]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T01:32:29Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:09:01Z" }
 sources:
   - id: pr-6
     resource: https://github.com/mathatomo57/57-brewery/pull/6
@@ -26,12 +26,12 @@ sources:
 | 相手 | 許可すること |
 |---|---|
 | AI Gateway | このシステム用の Gateway へのリクエスト |
-| `github.com` | `GITHUB_REPOSITORY` の clone と fetch だけ |
+| `github.com` | 作業中の依頼があるリポジトリの clone と fetch だけ |
 | `registry.npmjs.org` | GET と HEAD |
 
 npm の GET 以外を断るのは、パッケージの公開を使ってコードを外に送れるためです。インストール時のスクリプトも既定で無効にします。
 
-`github.com` は `GITHUB_REPOSITORY` 以外のリポジトリには 403 を返します。公開リポジトリに書かれた悪意のある指示を読み込むおそれを減らすためです。さらに、Claude Code のタスクが動いている間は `github.com` への通信をすべて止めます。`AgentSandbox` が `Outbound` に渡す `props`（`allowGitHub`）でこの切り替えをします。タスクを始めたことはストレージに記録するため、Durable Object が再起動しても止めた状態のままになります。新しいコンテナを始めたときだけ、次の clone のために許可し直します。
+`github.com` は、作業中の依頼があるリポジトリ以外には 403 を返します。ファクトリーが扱うほかのリポジトリも対象です（[0011](0011-several-repositories.md)）。公開リポジトリに書かれた悪意のある指示を読み込むおそれを減らすためです。さらに、Claude Code のタスクが動いている間は `github.com` への通信をすべて止めます。`AgentSandbox` が `Outbound` に渡す `props`（`repository`）でこの切り替えをします。タスクを始めたことはストレージに記録するため、Durable Object が再起動しても止めた状態のままになります。新しいコンテナを始めたときだけ、次の clone のために許可し直します。
 
 QA 用のコンテナを分ける案もありましたが、Claude Code が自分でテストして直せなくなるため採用しませんでした。
 

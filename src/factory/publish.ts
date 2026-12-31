@@ -2,6 +2,7 @@ import { isDependencyFile } from "../sandbox/changes";
 import type { ChangedFile } from "../sandbox/changes";
 import { addCommit, createPullRequest } from "../github/github";
 import { createInstallationToken } from "../github/github-app";
+import { findRepository } from "../github/repositories";
 import type { Permissions } from "../github/github-app";
 
 // Recorded right after the clone, before Claude Code can change the repository.
@@ -25,10 +26,14 @@ export type CommitResult =
 
 const maxQuotedLength = 4000;
 
-export function createToken(env: Env, permissions: Permissions): Promise<string> {
+export function createToken(
+	env: Env,
+	repository: string,
+	permissions: Permissions,
+): Promise<string> {
 	return createInstallationToken(
 		{ clientId: env.GITHUB_APP_CLIENT_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY },
-		env.GITHUB_REPOSITORY,
+		repository,
 		permissions,
 	);
 }
@@ -55,11 +60,11 @@ function validate(
 	files: Array<ChangedFile>,
 	allowDependencyChanges: boolean,
 ): Validation {
-	if (checkout.repository.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase()) {
+	if (findRepository(env, checkout.repository) === undefined) {
 		return {
 			state: "refused",
 			status: 403,
-			reason: `Pull requests are limited to ${env.GITHUB_REPOSITORY}`,
+			reason: `Pull requests are limited to ${env.GITHUB_REPOSITORIES}`,
 		};
 	}
 
@@ -101,8 +106,11 @@ export async function openPullRequest(
 			? `\n\n依存関係のファイルを変更しています。\n\n${quote(validation.paths.join("\n"))}`
 			: "";
 	const pullRequest = await createPullRequest({
-		token: await createToken(env, { contents: "write", pull_requests: "write" }),
-		repository: env.GITHUB_REPOSITORY,
+		token: await createToken(env, checkout.repository, {
+			contents: "write",
+			pull_requests: "write",
+		}),
+		repository: checkout.repository,
 		baseBranch: checkout.branch,
 		baseCommit: checkout.commit,
 		branch: options.branch,
@@ -127,8 +135,8 @@ export async function addFixCommit(
 	}
 
 	const commit = await addCommit({
-		token: await createToken(env, { contents: "write" }),
-		repository: env.GITHUB_REPOSITORY,
+		token: await createToken(env, checkout.repository, { contents: "write" }),
+		repository: checkout.repository,
 		baseCommit: checkout.commit,
 		branch: checkout.branch,
 		title: options.message,

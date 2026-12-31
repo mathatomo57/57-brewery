@@ -1,12 +1,14 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { createInstallationToken } from "../github/github-app";
+import { findRepository } from "../github/repositories";
 
 const gatewayHost = "gateway.ai.cloudflare.com";
 
-// Set by AgentSandbox to allow github.com only while it is safe to reach it.
-// A missing value means no, so that forgetting to pass it denies access.
+// The only repository that the sandbox can clone. AgentSandbox sets it only
+// while it is safe to reach github.com. Without it, github.com is unreachable,
+// so that forgetting to pass it denies access.
 export type OutboundProps = {
-  allowGitHub: boolean;
+  repository?: string;
 };
 
 export class Outbound extends WorkerEntrypoint<Env, OutboundProps> {
@@ -31,11 +33,14 @@ export class Outbound extends WorkerEntrypoint<Env, OutboundProps> {
     }
 
     if (url.hostname === "github.com") {
-      if (this.ctx.props?.allowGitHub !== true) {
+      const requested = this.ctx.props?.repository;
+      const repository = requested && findRepository(this.env, requested);
+
+      if (!repository) {
         return new Response("This sandbox cannot reach github.com right now\n", { status: 403 });
       }
 
-      return this.readRepository(request, url);
+      return this.readRepository(request, url, repository);
     }
 
     if (url.hostname === "registry.npmjs.org") {
@@ -59,9 +64,13 @@ export class Outbound extends WorkerEntrypoint<Env, OutboundProps> {
   }
 
   // Allows only the two requests that Git sends to clone or fetch, and only
-  // for GITHUB_REPOSITORY. A push uses git-receive-pack, so the sandbox
+  // for the given repository. A push uses git-receive-pack, so the sandbox
   // cannot write to GitHub.
-  private async readRepository(request: Request, url: URL): Promise<Response> {
+  private async readRepository(
+    request: Request,
+    url: URL,
+    repository: string,
+  ): Promise<Response> {
     const match =
       request.method === "GET" && url.search === "?service=git-upload-pack"
         ? /^\/([^/]+\/[^/]+)\/info\/refs$/.exec(url.pathname)
@@ -69,10 +78,8 @@ export class Outbound extends WorkerEntrypoint<Env, OutboundProps> {
           ? /^\/([^/]+\/[^/]+)\/git-upload-pack$/.exec(url.pathname)
           : null;
 
-    const repository = `${this.env.GITHUB_REPOSITORY}.git`.toLowerCase();
-
-    if (!match || match[1].toLowerCase() !== repository) {
-      return new Response(`This sandbox can only clone and fetch ${this.env.GITHUB_REPOSITORY}\n`, {
+    if (!match || match[1].toLowerCase() !== `${repository}.git`.toLowerCase()) {
+      return new Response(`This sandbox can only clone and fetch ${repository}\n`, {
         status: 403,
       });
     }
@@ -85,7 +92,7 @@ export class Outbound extends WorkerEntrypoint<Env, OutboundProps> {
           clientId: this.env.GITHUB_APP_CLIENT_ID,
           privateKey: this.env.GITHUB_APP_PRIVATE_KEY,
         },
-        this.env.GITHUB_REPOSITORY,
+        repository,
         { contents: "read" },
       );
       headers.set("authorization", `Basic ${btoa(`x-access-token:${token}`)}`);

@@ -28,8 +28,8 @@ export default defineConfig({
       AI_GATEWAY_TOKEN: bindings.secret(),
       // Callers send this value as `Authorization: Bearer <API_TOKEN>`
       API_TOKEN: bindings.secret(),
-      // The only repository that the GitHub App is used for
-      GITHUB_REPOSITORY: bindings.text("mathatomo57/57-brewery"),
+      // The only repositories that the GitHub App is used for, separated by spaces
+      GITHUB_REPOSITORIES: bindings.text("mathatomo57/57-brewery mathatomo57/mathatomo57-web"),
       GITHUB_APP_CLIENT_ID: bindings.text("Iv23li8RkZvZ9HocB1kf"),
       // PKCS#8 in DER format, encoded with Base64
       GITHUB_APP_PRIVATE_KEY: bindings.secret(),
