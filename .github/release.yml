@@ -1,0 +1,11 @@
+# The sections of automatically generated release notes, by label
+changelog:
+  categories:
+    - title: 機能追加
+      labels: [enhancement]
+    - title: バグ修正
+      labels: [bug]
+    - title: 依存関係の更新
+      labels: [dependencies]
+    - title: その他
+      labels: ["*"]

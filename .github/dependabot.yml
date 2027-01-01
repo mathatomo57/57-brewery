@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+      timezone: Asia/Tokyo
+    groups:
+      packages:
+        patterns: ["*"]
+    # package.json also pins these in "overrides", so they are updated by hand,
+    # together.
+    ignore:
+      - dependency-name: vite
+      - dependency-name: vite-plus
+      - dependency-name: vitest
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      timezone: Asia/Tokyo
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      timezone: Asia/Tokyo
+    groups:
+      images:
+        patterns: ["*"]
