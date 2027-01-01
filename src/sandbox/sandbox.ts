@@ -9,10 +9,22 @@ import {
   comments,
   deniedOperationsNote,
   fetchFixPrompt,
+  fetchReview,
 } from "../factory/issue-job";
-import type { DeniedOperation, IssueJob, IssueRequest } from "../factory/issue-job";
+import type {
+  DeniedOperation,
+  IssueJob,
+  IssueRequest,
+  ReviewReference,
+} from "../factory/issue-job";
 import { decide } from "../factory/job-state";
 import type { JobAction, JobEvent, JobState } from "../factory/job-state";
+import {
+  buildReviewCheckPrompt,
+  buildReviewFixPrompt,
+  isEmptyReview,
+  judgmentSchema,
+} from "../factory/review";
 import { addFixCommit, openPullRequest, quote } from "../factory/publish";
 import type { Checkout } from "../factory/publish";
 
@@ -95,6 +107,8 @@ const ResultEvent = z.object({
   subtype: z.string(),
   is_error: z.boolean(),
   result: z.string().optional(),
+  // Present only with --json-schema
+  structured_output: z.unknown().optional(),
   // Present on claude 2.1.308, confirmed by running `claude` in this
   // environment with --permission-mode auto --permission-prompts none,
   // since the referenced docs do not show the shape of a denial.
@@ -105,7 +119,13 @@ export type TaskStatus =
   | { state: "none" }
   | { state: "running" }
   | { state: "lost" }
-  | { state: "succeeded"; result: string; deniedOperations: Array<DeniedOperation> }
+  | {
+      state: "succeeded";
+      result: string;
+      // The JSON that follows the schema of the task, if it had one
+      output?: string;
+      deniedOperations: Array<DeniedOperation>;
+    }
   | { state: "failed"; error: string; deniedOperations: Array<DeniedOperation> };
 
 export type CommandResult = {
@@ -119,6 +139,9 @@ export type CheckFailure = {
   branch: string;
   commit: string;
 };
+
+// "recorded" means that the event matters only after the current work.
+export type EventResult = "started" | "recorded" | "ignored";
 
 export type Changes =
   | { state: "no-repository" }
@@ -195,7 +218,7 @@ export class AgentSandbox extends DurableObject<Env> {
     return result;
   }
 
-  startTask(prompt: string): Promise<"started" | "busy"> {
+  startTask(prompt: string, jsonSchema?: string): Promise<"started" | "busy"> {
     return this.ctx.blockConcurrencyWhile(async () => {
       await this.startSandbox();
 
@@ -220,7 +243,14 @@ export class AgentSandbox extends DurableObject<Env> {
       }
 
       await this.container.exec(
-        ["/bin/sh", "-c", taskScript, "agent", taskDirectory, ...agentCommand(prompt, this.env.MODEL)],
+        [
+          "/bin/sh",
+          "-c",
+          taskScript,
+          "agent",
+          taskDirectory,
+          ...agentCommand(prompt, this.env.MODEL, jsonSchema),
+        ],
         {
           cwd: repositoryDirectory,
           env: { ...trustEnv, ...this.agentEnv() },
@@ -237,15 +267,20 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   // Called for the label that starts work on an issue
-  startIssue(request: IssueRequest): Promise<"started" | "ignored"> {
+  startIssue(request: IssueRequest): Promise<EventResult> {
     const branch = `agent/issue-${request.issue}-${crypto.randomUUID().slice(0, 8)}`;
     return this.handle({ type: "work-requested", request, branch });
   }
 
   // Called when GitHub Actions reports that the checks of a pull request the
   // factory opened have failed.
-  startFix(failure: CheckFailure): Promise<"started" | "ignored"> {
+  startFix(failure: CheckFailure): Promise<EventResult> {
     return this.handle({ type: "check-failed", failure });
+  }
+
+  // Called for a review that asks for changes to a pull request
+  startReview(review: ReviewReference, branch: string): Promise<EventResult> {
+    return this.handle({ type: "review-submitted", review, branch });
   }
 
   async approveDependencies(approved: boolean): Promise<void> {
@@ -259,7 +294,7 @@ export class AgentSandbox extends DurableObject<Env> {
   // Asks what an event changes, saves it, and then acts on it. Nothing is
   // awaited between reading the state and setting the alarm, so that no other
   // event comes in between and storage saves everything in one transaction.
-  private async handle(event: JobEvent): Promise<"started" | "ignored"> {
+  private async handle(event: JobEvent): Promise<EventResult> {
     const state = this.readJobState();
     const decision = decide(state, event, Date.now());
     this.saveJobState(state, decision.state);
@@ -276,7 +311,11 @@ export class AgentSandbox extends DurableObject<Env> {
       }
     }
 
-    return decision.state.job === state.job ? "ignored" : "started";
+    if (decision.state.job === state.job) {
+      return "ignored";
+    }
+
+    return decision.alarm === undefined ? "recorded" : "started";
   }
 
   private readJobState(): JobState {
@@ -343,7 +382,10 @@ export class AgentSandbox extends DurableObject<Env> {
         case "prepare":
           return await this.prepare(job);
         case "start-task":
-          await this.startTask(action.prompt);
+          await this.startTask(
+            action.prompt,
+            job.kind === "review-check" ? judgmentSchema : undefined,
+          );
           return { type: "task-started" };
         case "collect-changes":
           return await this.collectChangesForJob();
@@ -400,11 +442,16 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   private async prepare(job: IssueJob): Promise<JobEvent> {
-    const prompt =
-      job.kind === "fix" ? await fetchFixPrompt(this.env, job, maxPromptBytes) : buildPrompt(job);
+    const request = await this.readRequest(job);
+
+    if (request === undefined) {
+      return { type: "review-empty" };
+    }
+
+    const { prompt, comment, commentCount } = request;
 
     if (new TextEncoder().encode(prompt).byteLength > maxPromptBytes) {
-      throw new Error("The issue is too long");
+      throw new Error("The issue or the review is too long");
     }
 
     // An earlier run can have left files.
@@ -412,10 +459,13 @@ export class AgentSandbox extends DurableObject<Env> {
       await this.container.destroy();
     }
 
-    await this.comment(job, job.kind === "fix" ? comments.fixStarted : comments.started);
+    if (comment !== undefined) {
+      await this.comment(job, comment);
+    }
+
     const clone = await this.cloneRepository(
       job.repository,
-      job.kind === "fix" ? job.branch : undefined,
+      job.kind === "create" ? undefined : job.branch,
     );
 
     if (clone.exitCode !== 0) {
@@ -423,7 +473,38 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     const commit = this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit;
-    return { type: "prepared", prompt, commit };
+    return { type: "prepared", prompt, commit, commentCount };
+  }
+
+  // Returns what to ask Claude Code and what to say on the issue, or undefined
+  // for a review without anything to check.
+  private async readRequest(
+    job: IssueJob,
+  ): Promise<{ prompt: string; comment?: string; commentCount?: number } | undefined> {
+    switch (job.kind) {
+      case "create":
+        return { prompt: buildPrompt(job), comment: comments.started };
+      case "fix":
+        return {
+          prompt: await fetchFixPrompt(this.env, job, maxPromptBytes),
+          comment: comments.fixStarted,
+        };
+      case "review-check": {
+        const review = await fetchReview(this.env, job);
+        return isEmptyReview(review)
+          ? undefined
+          : {
+              prompt: buildReviewCheckPrompt(job, review),
+              comment: comments.reviewStarted,
+              commentCount: review.comments.length,
+            };
+      }
+      case "review-fix":
+        // The comment with the verdicts already said that the fix starts.
+        return {
+          prompt: buildReviewFixPrompt(job, await fetchReview(this.env, job), job.points),
+        };
+    }
   }
 
   // Stops the sandbox's processes, reads the changes, and saves them so that
@@ -469,11 +550,11 @@ export class AgentSandbox extends DurableObject<Env> {
 
     const allowDependencyChanges = this.ctx.storage.kv.get(approvalKey) === true;
     const result =
-      job.kind === "fix"
+      job.kind !== "create"
         ? await addFixCommit(this.env, changes, {
             // GitHub acts on keywords and mentions in a commit message, so it
             // has no text from the sandbox.
-            message: `Fix checks for #${job.issue}`,
+            message: `${job.kind === "fix" ? "Fix checks" : "Address review"} for #${job.issue}`,
             allowDependencyChanges,
           })
         : await openPullRequest(this.env, changes, {
@@ -758,7 +839,14 @@ export class AgentSandbox extends DurableObject<Env> {
       return { state: "failed", error: result.result ?? result.subtype, deniedOperations };
     }
 
-    return { state: "succeeded", result: result.result ?? "", deniedOperations };
+    return {
+      state: "succeeded",
+      result: result.result ?? "",
+      ...(result.structured_output === undefined
+        ? null
+        : { output: JSON.stringify(result.structured_output) }),
+      deniedOperations,
+    };
   }
 
   private async readOptionalText(path: string): Promise<string | undefined> {
@@ -829,7 +917,7 @@ export class AgentSandbox extends DurableObject<Env> {
 // auto mode lets a classifier deny risky operations before they run, instead
 // of skipping permission checks entirely. --permission-prompts none denies,
 // rather than asks, anything that would otherwise prompt a person.
-export function agentCommand(prompt: string, model: string): Array<string> {
+export function agentCommand(prompt: string, model: string, jsonSchema?: string): Array<string> {
   return [
     "claude",
     "--print",
@@ -843,6 +931,7 @@ export function agentCommand(prompt: string, model: string): Array<string> {
     "--no-session-persistence",
     "--model",
     model,
+    ...(jsonSchema === undefined ? [] : ["--json-schema", jsonSchema]),
     "--",
     prompt,
   ];

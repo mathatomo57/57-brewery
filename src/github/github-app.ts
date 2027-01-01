@@ -14,7 +14,7 @@ export type Permissions = {
 	actions?: "read";
 	contents?: "read" | "write";
 	issues?: "write";
-	pull_requests?: "write";
+	pull_requests?: "read" | "write";
 };
 
 function encodePart(value: object): string {

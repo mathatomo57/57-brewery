@@ -27,6 +27,7 @@ export default defineConfig({
 					GITHUB_REPOSITORIES: "test-owner/test-repo test-owner/second-repo",
 					GITHUB_APP_CLIENT_ID: "test-client-id",
 					GITHUB_OWNER_ID: "1001",
+					GITHUB_REVIEWER_BOT_IDS: "2001 2002",
 					GITHUB_WEBHOOK_SECRET: "test-webhook-secret",
 					GITHUB_APP_PRIVATE_KEY: privateKey
 						.export({ type: "pkcs8", format: "der" })

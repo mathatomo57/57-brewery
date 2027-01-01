@@ -1,7 +1,8 @@
 import type { CheckFailure, TaskStatus } from "../sandbox/sandbox";
-import { comments, maxFixAttempts } from "./issue-job";
-import type { IssueJob, IssueRequest } from "./issue-job";
+import { comments, maxFixAttempts, maxReviews } from "./issue-job";
+import type { IssueJob, IssueRequest, ReviewReference } from "./issue-job";
 import type { CommitResult, PublishResult } from "./publish";
+import { parseJudgment } from "./review";
 
 const approvalTimeLimit = 7 * 24 * 60 * 60 * 1000;
 
@@ -20,11 +21,14 @@ export type JobState = {
 export type JobEvent =
 	| { type: "work-requested"; request: IssueRequest; branch: string }
 	| { type: "check-failed"; failure: CheckFailure }
+	| { type: "review-submitted"; review: ReviewReference; branch: string }
 	| { type: "approval-changed"; approved: boolean }
 	| { type: "alarm" }
 	// The results of actions
 	| { type: "comment-finished" }
-	| { type: "prepared"; prompt: string; commit: string | undefined }
+	// `commentCount` is only for the check of a review.
+	| { type: "prepared"; prompt: string; commit: string | undefined; commentCount?: number }
+	| { type: "review-empty" }
 	| { type: "task-started" }
 	| { type: "task-ended"; status: TaskStatus }
 	| { type: "collected"; changes: "saved" | "none" | "lost" }
@@ -61,6 +65,8 @@ export function decide(state: JobState, event: JobEvent, now: number): Decision 
 			return requestWork(state, event.request, event.branch, now);
 		case "check-failed":
 			return requestFix(state, event.failure, now);
+		case "review-submitted":
+			return requestReview(state, event.review, event.branch, now);
 		case "approval-changed":
 			// The approval holds for one pull request. It can come before the work starts.
 			return event.approved && job?.phase === "waiting"
@@ -110,14 +116,16 @@ function requestWork(
 function requestFix(state: JobState, failure: CheckFailure, now: number): Decision {
 	const { job } = state;
 
-	// Only a job that finished on this exact branch and commit is fixed. This
-	// keeps a person's own commits on the pull request untouched.
-	if (
-		job?.phase !== "done" ||
-		job.branch !== failure.branch ||
-		job.lastCommit !== failure.commit
-	) {
+	// Only a failure on the exact commit that the factory made last is fixed.
+	// This keeps a person's own commits on the pull request untouched.
+	if (job?.branch !== failure.branch || job.lastCommit !== failure.commit) {
 		return ignore(state);
+	}
+
+	// The current work can replace the commit, so this waits until it is over.
+	if (job.phase !== "done") {
+		const failedCheck = { runId: failure.runId, commit: failure.commit };
+		return { state: { ...state, job: { ...job, failedCheck } }, actions: [] };
 	}
 
 	if (job.fixAttempts >= maxFixAttempts) {
@@ -127,20 +135,90 @@ function requestFix(state: JobState, failure: CheckFailure, now: number): Decisi
 		};
 	}
 
-	return {
-		state: {
-			...state,
-			job: {
-				...job,
-				kind: "fix",
-				phase: "queued",
-				failedRunId: failure.runId,
-				fixAttempts: job.fixAttempts + 1,
-			},
-		},
-		alarm: now,
-		actions: [],
+	return { state: { ...state, job: queueFix(job, failure.runId) }, alarm: now, actions: [] };
+}
+
+function requestReview(
+	state: JobState,
+	review: ReviewReference,
+	branch: string,
+	now: number,
+): Decision {
+	const { job } = state;
+	const seenReviews = job?.seenReviews ?? [];
+
+	if (job?.branch !== branch || seenReviews.includes(review.id)) {
+		return ignore(state);
+	}
+
+	const reviews = job.reviews ?? 0;
+	const seen = { ...job, seenReviews: [...seenReviews, review.id] };
+
+	if (reviews >= maxReviews) {
+		return {
+			state: { ...state, job: { ...seen, reviewLimitReported: true } },
+			actions: job.reviewLimitReported
+				? []
+				: [{ type: "comment", text: comments.reviewLimit(job.prUrl ?? "") }],
+		};
+	}
+
+	const accepted = {
+		...seen,
+		reviews: reviews + 1,
+		waitingReviews: [...(job.waitingReviews ?? []), review],
 	};
+
+	return job.phase === "done"
+		? { state: { ...state, job: continueRun(accepted) }, alarm: now, actions: [] }
+		: { state: { ...state, job: accepted }, actions: [] };
+}
+
+function queueFix(job: IssueJob, failedRunId: number): IssueJob {
+	return {
+		...job,
+		kind: "fix",
+		phase: "queued",
+		failedRunId,
+		failedCheck: undefined,
+		// Counted before the task starts, so that an interruption cannot repeat it
+		// without a limit
+		fixAttempts: job.fixAttempts + 1,
+	};
+}
+
+// Whether the checks of the last commit failed during work that did not replace
+// that commit. A review can be about a commit that a person added later.
+function needsFix(job: IssueJob): boolean {
+	const reviewedCommit =
+		job.kind === "review-check" || job.kind === "review-fix" ? job.reviewedCommit : undefined;
+	return (
+		job.failedCheck !== undefined &&
+		job.failedCheck.commit === job.lastCommit &&
+		job.fixAttempts < maxFixAttempts &&
+		(reviewedCommit === undefined || reviewedCommit === job.lastCommit)
+	);
+}
+
+// What follows when a piece of work is over: a fix for checks that failed in the
+// meantime, then the next review
+function continueRun(job: IssueJob): IssueJob {
+	if (job.failedCheck && needsFix(job)) {
+		return queueFix(job, job.failedCheck.runId);
+	}
+
+	const [review, ...waitingReviews] = job.waitingReviews ?? [];
+	return review
+		? {
+				...job,
+				kind: "review-check",
+				phase: "queued",
+				review,
+				reviewedCommit: undefined,
+				waitingReviews,
+				failedCheck: undefined,
+			}
+		: { ...job, phase: "done", failedCheck: undefined };
 }
 
 function wakeUp(state: JobState, now: number): Decision {
@@ -171,11 +249,11 @@ function wakeUp(state: JobState, now: number): Decision {
 			const deadline = state.approvalDeadline ?? 0;
 			return now < deadline
 				? { state, alarm: deadline, actions: [] }
-				: end(state, job, comments.approvalExpired, now);
+				: end(state, job, comments.approvalExpired(job.kind), now);
 		}
 		case "starting":
 		case "publishing":
-			return end(state, job, comments.interrupted, now);
+			return end(state, job, comments.interrupted(job.kind), now);
 		default:
 			return {
 				state,
@@ -194,6 +272,7 @@ function continueJob(
 		{
 			type:
 				| "prepared"
+				| "review-empty"
 				| "task-started"
 				| "task-ended"
 				| "collected"
@@ -204,10 +283,13 @@ function continueJob(
 	now: number,
 ): Decision {
 	if (event.type === "prepared" && job.phase === "starting") {
-		// Someone can push to the pull request after its checks failed.
-		return job.kind === "fix" && event.commit !== job.lastCommit
-			? end(state, job, comments.branchMoved(job.prUrl ?? ""), now)
-			: { state, actions: [{ type: "start-task", prompt: event.prompt }] };
+		return startTask(state, job, event, now);
+	}
+
+	// Not worth a comment, and it does not count.
+	if (event.type === "review-empty" && job.phase === "starting") {
+		const next = continueRun({ ...job, reviews: (job.reviews ?? 1) - 1 });
+		return { state: { ...state, job: next }, alarm: now, actions: [] };
 	}
 
 	if (event.type === "task-started" && job.phase === "starting") {
@@ -235,17 +317,42 @@ function continueJob(
 	}
 
 	if (event.type === "operation-failed" && job.phase === "starting") {
-		return end(state, job, comments.failed(event.error), now);
+		return end(state, job, comments.failed(job.kind, event.error), now);
 	}
 
 	if (event.type === "operation-failed" && job.phase === "publishing") {
-		return end(state, job, comments.failed(event.error, job.deniedOperations), now);
+		return end(state, job, comments.failed(job.kind, event.error, job.deniedOperations), now);
 	}
 
 	return ignore(state);
 }
 
+function startTask(
+	state: JobState,
+	job: IssueJob,
+	{ prompt, commit, commentCount }: Extract<JobEvent, { type: "prepared" }>,
+	now: number,
+): Decision {
+	// Someone can push to the pull request after its checks failed, or after the
+	// points of a review were checked.
+	if (
+		(job.kind === "fix" && commit !== job.lastCommit) ||
+		(job.kind === "review-fix" && commit !== job.reviewedCommit)
+	) {
+		const moved = { ...job, failedCheck: undefined };
+		return end(state, moved, comments.branchMoved(job.prUrl ?? ""), now);
+	}
+
+	const next =
+		job.kind === "review-check" ? { ...job, reviewedCommit: commit, commentCount } : job;
+	return { state: { ...state, job: next }, actions: [{ type: "start-task", prompt }] };
+}
+
 function endTask(state: JobState, job: IssueJob, status: TaskStatus, now: number): Decision {
+	if (status.state === "succeeded" && job.kind === "review-check") {
+		return endReviewCheck(state, job, status.output, now);
+	}
+
 	if (status.state === "succeeded") {
 		const { result, deniedOperations } = status;
 		return {
@@ -255,8 +362,38 @@ function endTask(state: JobState, job: IssueJob, status: TaskStatus, now: number
 	}
 
 	return status.state === "failed"
-		? end(state, job, comments.failed(status.error, status.deniedOperations), now)
+		? end(state, job, comments.failed(job.kind, status.error, status.deniedOperations), now)
 		: loseChanges(state, job, now);
+}
+
+function endReviewCheck(
+	state: JobState,
+	job: IssueJob & { kind: "review-check" },
+	output: string | undefined,
+	now: number,
+): Decision {
+	const points = parseJudgment(output, job.commentCount ?? 0);
+
+	if (!points) {
+		return end(state, job, comments.failed(job.kind, "The check of the review had no verdicts"), now);
+	}
+
+	const confirmed = points.filter(({ verdict }) => verdict === "valid");
+
+	if (confirmed.length === 0) {
+		return end(state, job, comments.reviewRejected(job.prUrl ?? "", points), now);
+	}
+
+	// The fix starts in a new container, without files that the check changed.
+	return {
+		state: {
+			...state,
+			job: { ...job, kind: "review-fix", phase: "queued", points: confirmed, fixAttempts: 0 },
+			pendingComment: comments.reviewConfirmed(points),
+		},
+		alarm: now,
+		actions: [{ type: "stop-container" }, { type: "send-pending-comment" }],
+	};
 }
 
 function endPublishing(
@@ -310,16 +447,20 @@ function endPublishing(
 
 function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decision {
 	const { result = "", deniedOperations, prUrl = "" } = job;
-	const text =
-		job.kind === "fix"
-			? comments.couldNotFix(prUrl, result, deniedOperations)
-			: comments.noChanges(result, deniedOperations);
-	return end(state, job, text, now);
+
+	switch (job.kind) {
+		case "fix":
+			return end(state, job, comments.couldNotFix(prUrl, result, deniedOperations), now);
+		case "review-fix":
+			return end(state, job, comments.reviewUnchanged(prUrl, result, deniedOperations), now);
+		default:
+			return end(state, job, comments.noChanges(result, deniedOperations), now);
+	}
 }
 
 // The next run needs the same approval, so it is kept.
 function loseChanges(state: JobState, job: IssueJob, now: number): Decision {
-	const decision = end(state, job, comments.changesLost, now);
+	const decision = end(state, job, comments.changesLost(job.kind), now);
 	return { ...decision, state: { ...decision.state, approved: state.approved } };
 }
 
@@ -327,13 +468,13 @@ function end(state: JobState, job: IssueJob, text: string, now: number): Decisio
 	return {
 		state: {
 			...state,
-			job: { ...job, phase: "done" },
+			job: continueRun(job),
 			approved: false,
 			hasSavedChanges: false,
 			approvalDeadline: undefined,
 			pendingComment: text,
 		},
-		// Sends the comment if a restart stops the actions.
+		// Sends the comment if a restart stops the actions, and continues the run.
 		alarm: now,
 		actions: [{ type: "stop-container" }, { type: "send-pending-comment" }],
 	};

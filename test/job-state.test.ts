@@ -26,7 +26,7 @@ const phases = [
 
 type Phase = IssueJob["phase"];
 
-function jobIn(phase: Phase, changes: Partial<IssueJob> = {}): IssueJob {
+function jobIn(phase: Phase, changes: Partial<Extract<IssueJob, { kind: "fix" }>> = {}): IssueJob {
 	const base = { branch: "agent/issue-1-aaaaaaaa", lastCommit: "a", fixAttempts: 0, prUrl: url };
 	return { ...request, ...base, kind: "fix", failedRunId: 1, phase, ...changes };
 }
@@ -55,6 +55,26 @@ const checkFailed: JobEvent = {
 	failure: { runId: 2, branch: "agent/issue-1-aaaaaaaa", commit: "a" },
 };
 const prepared = (commit: string): JobEvent => ({ type: "prepared", prompt: "p", commit });
+const reviewSubmitted = (id: number): JobEvent => ({
+	type: "review-submitted",
+	review: { id, pull: 7 },
+	branch: "agent/issue-1-aaaaaaaa",
+});
+const point = (verdict: "valid" | "invalid" | "unclear", source = 1) => ({
+	source,
+	claim: `claim ${source}`,
+	verdict,
+	reason: "reason",
+});
+const judged = (points: Array<ReturnType<typeof point>>): JobEvent => ({
+	type: "task-ended",
+	status: {
+		state: "succeeded",
+		result: "",
+		output: JSON.stringify({ points }),
+		deniedOperations: [],
+	},
+});
 const succeeded: JobEvent = {
 	type: "task-ended",
 	status: { state: "succeeded", result: "Done", deniedOperations: [{ tool: "Bash", count: 1 }] },
@@ -65,7 +85,10 @@ describe("which events each phase accepts", () => {
 	const accepted: Array<[string, JobEvent, Array<Phase>]> = [
 		["a new agent label", workRequested("delivery-2"), ["waiting", "done"]],
 		["the same agent label again", workRequested("delivery-1"), []],
-		["a failed check", checkFailed, ["done"]],
+		// Before the end, it is only recorded.
+		["a failed check", checkFailed, [...phases]],
+		["a review", reviewSubmitted(1), [...phases]],
+		["an empty review", { type: "review-empty" }, ["starting"]],
 		["an approval", { type: "approval-changed", approved: true }, ["waiting"]],
 		["a removed approval", { type: "approval-changed", approved: false }, []],
 		["a prepared container", prepared("b"), ["starting"]],
@@ -176,7 +199,7 @@ describe("an alarm", () => {
 	it.each<[Phase]>([["starting"], ["publishing"]])("reports an interruption in %s", (phase) => {
 		const decision = decide(stateIn(phase), alarm, now);
 		expect(decision.state.job?.phase).toBe("done");
-		expect(decision.state.pendingComment).toBe(comments.interrupted);
+		expect(decision.state.pendingComment).toBe(comments.interrupted("fix"));
 	});
 
 	it.each(phases)("sends a saved comment before anything else in %s", (phase) => {
@@ -195,7 +218,7 @@ describe("an alarm", () => {
 		const expired = decide(state, alarm, now + 1).state;
 		expect(expired.job?.phase).toBe("done");
 		expect(expired.hasSavedChanges).toBe(false);
-		expect(expired.pendingComment).toBe(comments.approvalExpired);
+		expect(expired.pendingComment).toBe(comments.approvalExpired("fix"));
 	});
 
 	it("checks a task that was started through the API", () => {
@@ -279,6 +302,144 @@ describe("ending a job", () => {
 		const { state } = decide(stateIn(phase, { approved: true }), event, now);
 		expect(state.job?.phase).toBe("done");
 		expect(state.approved).toBe(true);
-		expect(state.pendingComment).toBe(comments.changesLost);
+		expect(state.pendingComment).toBe(comments.changesLost("fix"));
+	});
+});
+
+describe("a failed check during other work", () => {
+	const failed = { runId: 2, commit: "a" };
+
+	it("is fixed when the work ends without a new commit", () => {
+		const recorded = decide(stateIn("publishing"), checkFailed, now).state;
+		expect(recorded.job).toMatchObject({ phase: "publishing", failedCheck: failed });
+
+		const ended = decide(recorded, { type: "collected", changes: "none" }, now);
+		expect(ended.state.job).toMatchObject({
+			kind: "fix",
+			phase: "queued",
+			failedRunId: 2,
+			fixAttempts: 1,
+		});
+		expect(ended.state.pendingComment).toBe(comments.couldNotFix(url, ""));
+		expect(ended.alarm).toBe(now);
+	});
+
+	it.each([
+		["the work made a new commit", { failedCheck: failed }, "b"],
+		["the limit of fixes is reached", { failedCheck: failed, fixAttempts: 2 }, undefined],
+	])("is not fixed when %s", (_description, changes, commit) => {
+		const event: JobEvent = commit
+			? { type: "published", result: { state: "committed", commit } }
+			: { type: "collected", changes: "none" };
+		const state = stateIn("publishing", { job: jobIn("publishing", changes) });
+		expect(decide(state, event, now).state.job).toMatchObject({
+			phase: "done",
+			failedCheck: undefined,
+		});
+	});
+});
+
+const checking = (changes: Partial<IssueJob> = {}): JobState =>
+	stateIn("working", {
+		job: {
+			...jobIn("working"),
+			...changes,
+			kind: "review-check",
+			review: { id: 1, pull: 7 },
+			reviewedCommit: "a",
+			commentCount: 2,
+			reviews: 1,
+		},
+	});
+
+
+describe("a review", () => {
+	it("is checked at once when no work runs, and only once", () => {
+		const { state, alarm } = decide(stateIn("done"), reviewSubmitted(1), now);
+		expect(state.job).toMatchObject({
+			kind: "review-check",
+			phase: "queued",
+			review: { id: 1, pull: 7 },
+			reviews: 1,
+			waitingReviews: [],
+		});
+		expect(alarm).toBe(now);
+		expect(decide(state, reviewSubmitted(1), now)).toEqual({ state, actions: [] });
+	});
+
+	it("waits for the current work and for the fix of failed checks", () => {
+		let { state } = decide(stateIn("publishing"), reviewSubmitted(1), now);
+		expect(state.job).toMatchObject({ phase: "publishing", waitingReviews: [{ id: 1, pull: 7 }] });
+		state = decide(state, checkFailed, now).state;
+		state = decide(state, { type: "operation-failed", error: "e" }, now).state;
+		expect(state.job).toMatchObject({ kind: "fix", phase: "queued" });
+		state = { ...state, pendingComment: undefined };
+		state = decide(state, { type: "alarm" }, now).state;
+		state = decide(state, { type: "operation-failed", error: "e" }, now).state;
+		expect(state.job).toMatchObject({ kind: "review-check", phase: "queued", waitingReviews: [] });
+	});
+
+	it("gets only one comment over the limit", () => {
+		const job = { ...jobIn("done"), reviews: 2 };
+		const { state, actions } = decide(stateIn("done", { job }), reviewSubmitted(3), now);
+		expect(state.job?.phase).toBe("done");
+		expect(actions).toEqual([{ type: "comment", text: comments.reviewLimit(url) }]);
+		expect(decide(state, reviewSubmitted(4), now).actions).toEqual([]);
+	});
+
+	it("is ignored on another branch", () => {
+		const state = stateIn("done");
+		const event: JobEvent = {
+			type: "review-submitted",
+			review: { id: 1, pull: 7 },
+			branch: "agent/issue-1-cccccccc",
+		};
+		expect(decide(state, event, now)).toEqual({ state, actions: [] });
+	});
+
+	it("does not count when it says nothing about the code", () => {
+		const queued = decide(stateIn("done"), reviewSubmitted(1), now).state;
+		const starting = decide(queued, { type: "alarm" }, now).state;
+		const { state } = decide(starting, { type: "review-empty" }, now);
+		expect(state.job).toMatchObject({ phase: "done", reviews: 0 });
+		expect(state.pendingComment).toBeUndefined();
+	});
+
+	it("is fixed in a new container, with only the points that are right", () => {
+		const points = [point("valid", 1), point("invalid", 2), point("unclear", 0)];
+		const decision = decide(checking({ fixAttempts: 2 }), judged(points), now);
+		expect(decision.state.job).toMatchObject({
+			kind: "review-fix",
+			phase: "queued",
+			points: [points[0]],
+			reviewedCommit: "a",
+			fixAttempts: 0,
+		});
+		expect(decision.state.pendingComment).toBe(comments.reviewConfirmed(points));
+		expect(decision.alarm).toBe(now);
+		expect(typesOf(decision.actions)).toEqual(["stop-container", "send-pending-comment"]);
+	});
+
+	it("is not fixed when no point is right", () => {
+		const points = [point("invalid", 1), point("unclear", 2)];
+		const { state } = decide(checking(), judged(points), now);
+		expect(state.job?.phase).toBe("done");
+		expect(state.pendingComment).toBe(comments.reviewRejected(url, points));
+	});
+
+	it("fails without verdicts", () => {
+		const { state } = decide(checking(), succeeded, now);
+		expect(state.job?.phase).toBe("done");
+		expect(state.pendingComment).toContain("had no verdicts");
+	});
+
+	it("is not fixed on another commit than the checked one", () => {
+		const queued = decide(checking(), judged([point("valid"), point("valid", 2)]), now).state;
+		const starting = decide({ ...queued, pendingComment: undefined }, { type: "alarm" }, now).state;
+		expect(starting.job).toMatchObject({ kind: "review-fix", phase: "starting" });
+		expect(typesOf(decide(starting, prepared("a"), now).actions)).toEqual(["start-task"]);
+		expect(decide(starting, prepared("b"), now).state.pendingComment).toBe(
+			comments.branchMoved(url),
+		);
 	});
 });

@@ -38,6 +38,22 @@ const WorkflowRunEvent = z.object({
 	repository: z.object({ full_name: z.string() }),
 });
 
+const ReviewEvent = z.object({
+	action: z.string(),
+	review: z.object({ id: z.number(), state: z.string() }),
+	pull_request: z.object({
+		number: z.number(),
+		state: z.string(),
+		head: z.object({
+			ref: z.string(),
+			// Null when the fork has been deleted
+			repo: z.object({ full_name: z.string() }).nullable(),
+		}),
+	}),
+	repository: z.object({ full_name: z.string() }),
+	sender: z.object({ id: z.number(), type: z.string() }),
+});
+
 // Issue numbers repeat between repositories, so the name needs both. The API
 // does not accept "/" or "#" in a name, so it cannot reach these sandboxes.
 export function sandboxName(repository: string, issue: number | string): string {
@@ -82,6 +98,32 @@ function parseWorkflowRunEvent(payload: ArrayBuffer): z.infer<typeof WorkflowRun
 	} catch {
 		return undefined;
 	}
+}
+
+function parseReviewEvent(payload: ArrayBuffer): z.infer<typeof ReviewEvent> | undefined {
+	try {
+		return ReviewEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
+	} catch {
+		return undefined;
+	}
+}
+
+// Anyone can review a pull request in a public repository, so only known
+// reviewers start work. A review that only comments can be a question from the
+// owner, but bots also report problems that way.
+function isReviewToCheck(env: Env, { review, sender }: z.infer<typeof ReviewEvent>): boolean {
+	const state = review.state.toLowerCase();
+	const id = String(sender.id);
+
+	if (sender.type === "User") {
+		return id === env.GITHUB_OWNER_ID && state === "changes_requested";
+	}
+
+	return (
+		sender.type === "Bot" &&
+		env.GITHUB_REVIEWER_BOT_IDS.split(/\s+/).includes(id) &&
+		["changes_requested", "commented"].includes(state)
+	);
 }
 
 // GitHub expects a response within 10 seconds, so this only records the work.
@@ -133,6 +175,31 @@ export async function handleWebhook(
 			branch: event.workflow_run.head_branch,
 			commit: event.workflow_run.head_sha,
 		});
+		return new Response(state, { status: 202 });
+	}
+
+	if (eventName === "pull_request_review") {
+		const event = parseReviewEvent(payload);
+		const match = event ? headBranch.exec(event.pull_request.head.ref) : null;
+		const repository = event && findRepository(env, event.repository.full_name);
+
+		if (
+			!event ||
+			event.action !== "submitted" ||
+			!isReviewToCheck(env, event) ||
+			event.pull_request.state !== "open" ||
+			event.pull_request.head.repo?.full_name !== event.repository.full_name ||
+			!repository ||
+			!match
+		) {
+			return new Response("Ignored");
+		}
+
+		const sandbox = ctx.exports.AgentSandbox.getByName(sandboxName(repository, match[1]));
+		const state = await sandbox.startReview(
+			{ id: event.review.id, pull: event.pull_request.number },
+			event.pull_request.head.ref,
+		);
 		return new Response(state, { status: 202 });
 	}
 

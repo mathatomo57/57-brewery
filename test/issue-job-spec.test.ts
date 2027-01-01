@@ -16,6 +16,9 @@ const ModelState = z.object({
 	change: z.string(),
 	saved: z.boolean(),
 	fixAttempts: Integer,
+	reviews: Integer,
+	waitingReviews: Integer,
+	failedCheck: Integer,
 	head: Integer,
 	lastCommit: Integer,
 	pendingComment: z.boolean(),
@@ -51,6 +54,7 @@ class Factory {
 	};
 	private now = 0;
 	private labels = 0;
+	private reviewIds = 0;
 	// What the last decision asked for and has not been done yet
 	private requested: Array<JobAction["type"]> = [];
 	private nextCommit = 1;
@@ -94,6 +98,30 @@ class Factory {
 					failure: { runId: 1, branch, commit: commitName(this.head) ?? "" },
 				});
 				return;
+			case "submitReview":
+				this.reviewIds += 1;
+				this.send({ type: "review-submitted", review: { id: this.reviewIds, pull: 1 }, branch });
+				return;
+			case "skipReview":
+				this.take("prepare");
+				this.handle({ type: "review-empty" });
+				return;
+			case "judgeReview": {
+				this.take("check-task");
+				// The model chooses whether a point is right.
+				const verdict = after.kind === "review-fix" ? "valid" : "invalid";
+				const points = [{ source: 0, claim: "", verdict, reason: "" }];
+				this.handle({
+					type: "task-ended",
+					status: {
+						state: "succeeded",
+						result: "",
+						output: JSON.stringify({ points }),
+						deniedOperations: [],
+					},
+				});
+				return;
+			}
 			case "wake":
 				this.wake();
 				return;
@@ -132,7 +160,7 @@ class Factory {
 				this.handle({
 					type: "published",
 					result:
-						this.state.job?.kind === "fix"
+						this.state.job?.kind !== "create"
 							? { state: "committed", commit }
 							: { state: "opened", url: "", number: 1, branch, commit },
 				});
@@ -205,7 +233,7 @@ class Factory {
 
 	private write(): void {
 		// GitHub refuses to move the branch when it has another commit.
-		if (this.state.job?.kind === "fix" && this.head !== this.checkout) {
+		if (this.state.job?.kind !== "create" && this.head !== this.checkout) {
 			this.handle({ type: "operation-failed", error: "" });
 			return;
 		}
@@ -235,6 +263,9 @@ class Factory {
 			saved: hasSavedChanges,
 			fixAttempts: job?.fixAttempts ?? 0,
 			lastCommit: job?.lastCommit,
+			reviews: job?.reviews ?? 0,
+			waitingReviews: job?.waitingReviews?.length ?? 0,
+			failedCheck: job?.failedCheck?.commit,
 			pendingComment: pendingComment !== undefined,
 			head: this.head,
 		};
@@ -248,6 +279,9 @@ const comparedModel = (model: ModelState) => ({
 	saved: model.saved,
 	fixAttempts: model.fixAttempts,
 	lastCommit: commitName(model.lastCommit),
+	reviews: model.reviews,
+	waitingReviews: model.waitingReviews,
+	failedCheck: commitName(model.failedCheck),
 	pendingComment: model.pendingComment,
 	head: model.head,
 });
@@ -299,12 +333,15 @@ describe("the model of a job", () => {
 				"humanCommit",
 				"checksPass",
 				"checksFail",
+				"submitReview",
 				"wake",
 				"clone",
+				"skipReview",
 				"recordStart",
 				"blockGitHub",
 				"exec",
 				"collect",
+				"judgeReview",
 				"publish",
 				"write",
 				"recordCommit",
@@ -320,10 +357,13 @@ describe("the model of a job", () => {
 				"queued > starting",
 				"starting > working",
 				"starting > done",
+				"starting > queued",
 				"working > publishing",
 				"working > done",
+				"working > queued",
 				"publishing > waiting",
 				"publishing > done",
+				"publishing > queued",
 				"waiting > approved",
 				"waiting > queued",
 				"waiting > done",
