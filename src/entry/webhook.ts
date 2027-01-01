@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { findFactoryBranches, mainBranch } from "../factory/merge";
+import { factoryLabel } from "../factory/publish";
 import { findRepository } from "../github/repositories";
 
-const startLabel = "agent";
+const startLabel = factoryLabel;
 const approvalLabel = "allow-deps";
 const maxPayloadBytes = 1024 * 1024;
 const checkWorkflowPath = ".github/workflows/check.yml";

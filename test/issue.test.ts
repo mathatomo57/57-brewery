@@ -53,7 +53,7 @@ type EventOptions = {
 function payloadFor(issue: number, options: EventOptions): string {
 	return JSON.stringify({
 		action: options.action ?? "labeled",
-		label: { name: options.label ?? "agent" },
+		label: { name: options.label ?? "57-brewer" },
 		issue: {
 			number: issue,
 			title: "挨拶を追加する",

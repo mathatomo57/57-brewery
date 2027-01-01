@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:01:02Z" }
 ---
 
 # 画面で行う設定
@@ -43,7 +43,7 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 [ADR 0011](adr/0011-several-repositories.md) で決めた、対象リポジトリを増やす手順です。
 
 1. GitHub App のインストール先の設定で、リポジトリへのアクセスを許可する
-2. リポジトリに `agent` と `allow-deps` のラベルを作る
+2. リポジトリに `57-brewer` と `allow-deps` のラベルを作る
 3. [`cloudflare.config.ts`](../cloudflare.config.ts) の `GITHUB_REPOSITORIES` に追加し、デプロイする
 4. PR で検査を実行する `.github/workflows/check.yml` を用意する。別の名前では自動修正が動かない
 5. ビルドやテストの方法を、リポジトリの `CLAUDE.md` に書く
@@ -69,7 +69,7 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 
 | ラベル | 意味 | 付けてよい人 |
 |---|---|---|
-| `agent` | この Issue で作業を始める | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても無視される |
+| `57-brewer` | この Issue で作業を始める。ファクトリーが作った PR にも、見分けるために自動で付く | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても無視される |
 | `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認 | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても承認にならない |
 
 ## デプロイ

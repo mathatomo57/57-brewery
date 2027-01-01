@@ -1,6 +1,6 @@
 import { isDependencyFile } from "../sandbox/changes";
 import type { ChangedFile } from "../sandbox/changes";
-import { addCommit, createPullRequest } from "../github/github";
+import { addCommit, addLabel, createPullRequest } from "../github/github";
 import { createInstallationToken } from "../github/github-app";
 import { findRepository } from "../github/repositories";
 import type { Permissions } from "../github/github-app";
@@ -92,6 +92,10 @@ function validate(
 	return { state: "ok", paths };
 }
 
+// On an issue, it starts the work. The factory puts it on its pull requests, to
+// tell them from those of people.
+export const factoryLabel = "57-brewer";
+
 // Every pull request goes through these checks.
 export async function openPullRequest(
 	env: Env,
@@ -108,11 +112,12 @@ export async function openPullRequest(
 		validation.paths.length > 0
 			? `\n\n依存関係のファイルを変更しています。\n\n${quote(validation.paths.join("\n"))}`
 			: "";
+	const token = await createToken(env, checkout.repository, {
+		contents: "write",
+		pull_requests: "write",
+	});
 	const pullRequest = await createPullRequest({
-		token: await createToken(env, checkout.repository, {
-			contents: "write",
-			pull_requests: "write",
-		}),
+		token,
 		repository: checkout.repository,
 		baseBranch: checkout.branch,
 		baseCommit: checkout.commit,
@@ -121,6 +126,14 @@ export async function openPullRequest(
 		body: `${options.body}${note}`,
 		files,
 	});
+
+	try {
+		await addLabel(token, checkout.repository, pullRequest.number, factoryLabel);
+	} catch (error) {
+		// The pull request exists, so this must not count as a failure.
+		console.error("Could not label the pull request", error);
+	}
+
 	return { state: "opened", ...pullRequest };
 }
 
