@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h1 align="center">57-brewery</h1>
+# 57-brewery
 
 GitHub の Issue にラベルを付けると、Claude Code がコンテナの中で作業し、PR を作る個人用のシステムです。Cloudflare Workers、Durable Objects、Containers で動きます。
 
