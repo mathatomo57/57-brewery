@@ -24,6 +24,9 @@ export const maxFixAttempts = 2;
 // A limit on the reviews of one pull request, whoever wrote them
 export const maxReviews = 2;
 
+// A limit on the conflicts with main that Claude Code resolves for one pull request
+export const maxMergeFixes = 3;
+
 export type ReviewReference = { id: number; pull: number };
 
 // A kind of operation that the auto mode classifier denied, and how many
@@ -35,7 +38,16 @@ type IssueJobBase = IssueRequest & {
 	branch: string;
 	// "starting" and "publishing" do not repeat. If an alarm finds one of them,
 	// the previous alarm was interrupted.
-	phase: "queued" | "starting" | "working" | "waiting" | "approved" | "publishing" | "done";
+	// "merging" repeats, because it can tell whether the merge was made.
+	phase:
+		| "queued"
+		| "starting"
+		| "working"
+		| "waiting"
+		| "approved"
+		| "publishing"
+		| "merging"
+		| "done";
 	result?: string;
 	deniedOperations?: Array<DeniedOperation>;
 	prUrl?: string;
@@ -52,6 +64,12 @@ type IssueJobBase = IssueRequest & {
 	seenReviews?: Array<number>;
 	// Bots review every push, so the limit is reported only once.
 	reviewLimitReported?: boolean;
+	// Whether the pull request may lack the newest main
+	mergeWaiting?: boolean;
+	// How many conflicts Claude Code was asked to resolve
+	mergeFixes?: number;
+	// Set after too many conflicts. Then main is not merged any more.
+	mergeStopped?: boolean;
 };
 
 // The commit on which the points of a review were checked
@@ -63,7 +81,10 @@ export type IssueJob =
 	// Checks whether the points of a review are right. Nothing is published.
 	| (IssueJobBase & ReviewWork & { kind: "review-check"; commentCount?: number })
 	// Fixes the points that were right
-	| (IssueJobBase & ReviewWork & { kind: "review-fix"; points: Array<ReviewPoint> });
+	| (IssueJobBase & ReviewWork & { kind: "review-fix"; points: Array<ReviewPoint> })
+	// Merges main into the pull request. Claude Code runs only for a conflict.
+	// `target` is the commit on main, saved before GitHub is asked to merge it.
+	| (IssueJobBase & { kind: "merge"; target?: string });
 
 export function buildPrompt({ title, body }: IssueRequest): string {
 	return `Resolve the following GitHub issue in the current repository.
@@ -138,9 +159,15 @@ export async function fetchReview(
 }
 
 function retryHint(kind: IssueJob["kind"]): string {
-	return kind === "review-check" || kind === "review-fix"
-		? "もう一度直すには、レビューを送り直してください。"
-		: "もう一度実行するには、`agent` ラベルを外してから付け直してください。";
+	switch (kind) {
+		case "review-check":
+		case "review-fix":
+			return "もう一度直すには、レビューを送り直してください。";
+		case "merge":
+			return "`main` が次に進んだときに、もう一度取り込みます。急ぐ場合は、手元で取り込んでください。";
+		default:
+			return "もう一度実行するには、`agent` ラベルを外してから付け直してください。";
+	}
 }
 
 // Reports operations that the auto mode classifier denied during the task,
@@ -167,6 +194,15 @@ export const comments = {
 		`レビューへの対応は${maxReviews}回までのため、新しいレビューには対応していません。PRを確認してください: ${url}`,
 	reviewUnchanged: (url: string, result: string, denied?: Array<DeniedOperation>) =>
 		`レビューの指摘を直そうとしましたが、ファイルの変更はありませんでした: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	mergeStarted: "`main` との衝突を直しています。終わったら、このIssueにコメントします。",
+	mergeCommitted: (url: string, result: string, denied?: Array<DeniedOperation>) =>
+		`\`main\` を取り込み、衝突を直しました: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	mergeUnchanged: (url: string, result: string, denied?: Array<DeniedOperation>) =>
+		`衝突を直した結果、\`main\` との違いがなくなったため、PRには反映していません。PRを確認してください: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	mergeLimit: (url: string) =>
+		`\`main\` と衝突しましたが、自動で直すのは${maxMergeFixes}回までのため、取り込みをやめました。手元で取り込んでください: ${url}`,
+	mergeFailed: (url: string, reason: string) =>
+		`\`main\` をPRに取り込めませんでした: ${url}\n\n${quote(reason)}\n\n${retryHint("merge")}`,
 	opened: (url: string) => `PRを作成しました: ${url}`,
 	fixCommitted: (url: string, result: string, denied?: Array<DeniedOperation>) =>
 		`修正を追加しました: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,

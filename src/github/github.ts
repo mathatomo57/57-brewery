@@ -13,6 +13,8 @@ export type CommitOptions = {
 	branch: string;
 	title: string;
 	files: Array<ChangedFile>;
+	// The files are compared with baseCommit. A merge has other parents.
+	parents?: Array<string>;
 };
 
 export type PullRequestOptions = CommitOptions & {
@@ -42,7 +44,7 @@ function call<T>(
 async function createCommit(
 	options: Omit<CommitOptions, "branch">,
 ): Promise<{ sha: string }> {
-	const { token, repository, baseCommit, title, files } = options;
+	const { token, repository, baseCommit, title, files, parents = [baseCommit] } = options;
 	const base = await call(token, repository, "GET", `/git/commits/${baseCommit}`, Commit);
 	const entries = [];
 
@@ -67,7 +69,7 @@ async function createCommit(
 	return call(token, repository, "POST", "/git/commits", GitObject, {
 		message: title,
 		tree: tree.sha,
-		parents: [baseCommit],
+		parents,
 	});
 }
 

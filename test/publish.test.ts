@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ChangedFile } from "../src/sandbox/changes";
-import { openPullRequest, quote } from "../src/factory/publish";
+import { addFixCommit, openPullRequest, quote } from "../src/factory/publish";
 
 const checkout = { repository: "test-owner/test-repo", branch: "main", commit: "c".repeat(40) };
 const readme: ChangedFile = { path: "README.md", deleted: true };
@@ -62,6 +62,45 @@ describe("openPullRequest", () => {
 		["no changes", checkout, [], "no-changes"],
 	])("does not open one for %s", async (_description, from, files, state) => {
 		expect((await openPullRequest(env, { checkout: from, files }, options)).state).toBe(state);
+		expect(requests).toHaveLength(0);
+	});
+});
+
+const file = (text: string): ChangedFile => ({
+	path: "a.ts",
+	deleted: false,
+	mode: "100644",
+	content: new TextEncoder().encode(text),
+});
+const bodyOf = (call: string) => requests.find((request) => request.call.endsWith(call))?.body;
+
+describe("addFixCommit for a merge", () => {
+	const head = "a".repeat(40);
+	const merge = { ...checkout, branch: "agent/x", mergeInto: head };
+	const message = { message: "Merge main for #1", allowDependencyChanges: false };
+
+	it("commits on the tree of main, with the branch as the first parent", async () => {
+		const result = await addFixCommit(env, { checkout: merge, files: [file("both")] }, message);
+		expect(result).toEqual({ state: "committed", commit: "s" });
+		expect(requests.some(({ call }) => call.endsWith(`/git/commits/${checkout.commit}`))).toBe(
+			true,
+		);
+		expect(JSON.parse(bodyOf("POST /repos/test-owner/test-repo/git/commits") ?? "")).toMatchObject({
+			parents: [head, checkout.commit],
+		});
+		expect(JSON.parse(bodyOf("/git/refs/heads/agent/x") ?? "")).toEqual({ sha: "s", force: false });
+	});
+
+	it("refuses files that still have conflict markers", async () => {
+		const text = "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n";
+		const result = await addFixCommit(env, { checkout: merge, files: [file(text)] }, message);
+		expect(result).toMatchObject({ state: "refused", reason: expect.stringContaining("conflict") });
+		expect(requests).toHaveLength(0);
+	});
+
+	it("asks for approval when the pull request changes dependencies", async () => {
+		const result = await addFixCommit(env, { checkout: merge, files: [manifest] }, message);
+		expect(result).toEqual({ state: "needs-approval", paths: ["web/package.json"] });
 		expect(requests).toHaveLength(0);
 	});
 });

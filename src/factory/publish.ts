@@ -9,7 +9,10 @@ import type { Permissions } from "../github/github-app";
 export type Checkout = {
 	repository: string;
 	branch: string;
+	// The changes are compared with this commit.
 	commit: string;
+	// For a merge, the head of the branch. Then `commit` is the one on main.
+	mergeInto?: string;
 };
 
 export type PublishResult =
@@ -121,7 +124,8 @@ export async function openPullRequest(
 	return { state: "opened", ...pullRequest };
 }
 
-// Adds a fix to the branch of a pull request the factory already opened.
+// Adds a fix or a merge of main to the branch of a pull request the factory
+// already opened.
 // Goes through the same checks as openPullRequest.
 export async function addFixCommit(
 	env: Env,
@@ -134,6 +138,15 @@ export async function addFixCommit(
 		return validation;
 	}
 
+	const { mergeInto } = checkout;
+
+	if (
+		mergeInto !== undefined &&
+		files.some((file) => !file.deleted && hasConflictMarkers(file.content))
+	) {
+		return { state: "refused", status: 409, reason: "Some files still have conflict markers" };
+	}
+
 	const commit = await addCommit({
 		token: await createToken(env, checkout.repository, { contents: "write" }),
 		repository: checkout.repository,
@@ -141,6 +154,15 @@ export async function addFixCommit(
 		branch: checkout.branch,
 		title: options.message,
 		files,
+		...(mergeInto === undefined ? null : { parents: [mergeInto, checkout.commit] }),
 	});
 	return { state: "committed", commit };
+}
+
+const decoder = new TextDecoder();
+
+// Whether a file still has the lines that Git puts around both sides
+function hasConflictMarkers(content: Uint8Array): boolean {
+	const text = decoder.decode(content);
+	return /^<{7} /m.test(text) && /^>{7} /m.test(text);
 }

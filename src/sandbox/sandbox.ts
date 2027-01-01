@@ -25,6 +25,14 @@ import {
   isEmptyReview,
   judgmentSchema,
 } from "../factory/review";
+import {
+  buildMergePrompt,
+  inspectBranch,
+  mergeMain,
+  mergeKeptScript,
+  mergeMessage,
+  startMergeScript,
+} from "../factory/merge";
 import { addFixCommit, openPullRequest, quote } from "../factory/publish";
 import type { Checkout } from "../factory/publish";
 
@@ -175,7 +183,12 @@ export class AgentSandbox extends DurableObject<Env> {
     }
   }
 
-  async cloneRepository(repository: string, ref: string | undefined): Promise<CommandResult> {
+  // Without the history, unless it is needed for a merge
+  async cloneRepository(
+    repository: string,
+    ref: string | undefined,
+    withHistory = false,
+  ): Promise<CommandResult> {
     await this.startSandbox();
     this.ctx.storage.kv.put(repositoryKey, repository);
     await this.setGitHubAccess();
@@ -185,8 +198,7 @@ export class AgentSandbox extends DurableObject<Env> {
       [
         "git",
         "clone",
-        "--depth",
-        "1",
+        ...(withHistory ? [] : ["--depth", "1"]),
         ...branch,
         "--",
         `https://github.com/${repository}.git`,
@@ -281,6 +293,11 @@ export class AgentSandbox extends DurableObject<Env> {
   // Called for a review that asks for changes to a pull request
   startReview(review: ReviewReference, branch: string): Promise<EventResult> {
     return this.handle({ type: "review-submitted", review, branch });
+  }
+
+  // Called when main has new commits while the pull request is open
+  mainMoved(branch: string): Promise<EventResult> {
+    return this.handle({ type: "main-moved", branch });
   }
 
   async approveDependencies(approved: boolean): Promise<void> {
@@ -391,6 +408,10 @@ export class AgentSandbox extends DurableObject<Env> {
           return await this.collectChangesForJob();
         case "publish":
           return await this.publish(job);
+        case "inspect-branch":
+          return { type: "branch-inspected", branch: await inspectBranch(this.env, job) };
+        case "merge-main":
+          return { type: "main-merged", result: await mergeMain(this.env, job, action.target) };
         case "stop-container":
           await this.stopContainer();
           return undefined;
@@ -442,6 +463,10 @@ export class AgentSandbox extends DurableObject<Env> {
   }
 
   private async prepare(job: IssueJob): Promise<JobEvent> {
+    if (job.kind === "merge") {
+      return this.prepareMerge(job);
+    }
+
     const request = await this.readRequest(job);
 
     if (request === undefined) {
@@ -476,10 +501,64 @@ export class AgentSandbox extends DurableObject<Env> {
     return { type: "prepared", prompt, commit, commentCount };
   }
 
+  // Starts the merge in the container, so that Claude Code finds the conflicts in
+  // the files. Everything from GitHub is fetched before the task starts.
+  private async prepareMerge(job: IssueJob & { kind: "merge" }): Promise<JobEvent> {
+    const { repository, branch, target } = job;
+
+    if (target === undefined) {
+      throw new Error("There is no commit to merge");
+    }
+
+    if (this.container.running) {
+      await this.container.destroy();
+    }
+
+    await this.comment(job, comments.mergeStarted);
+    const clone = await this.cloneRepository(repository, branch, true);
+
+    if (clone.exitCode !== 0) {
+      throw new Error(clone.stderr);
+    }
+
+    const head = this.ctx.storage.kv.get<Checkout>(checkoutKey)?.commit;
+    const merge = await this.run(
+      ["/bin/sh", "-c", startMergeScript, "merge", target],
+      repositoryDirectory,
+      {},
+    );
+
+    if (merge.exitCode !== 0) {
+      throw new Error(merge.stderr);
+    }
+
+    // Comparing with the branch would count every change on main as a change of
+    // the pull request.
+    this.ctx.storage.kv.put(checkoutKey, {
+      repository,
+      branch,
+      commit: target,
+      mergeInto: head,
+    } satisfies Checkout);
+
+    const separator = merge.stdout.indexOf("\0");
+    const prompt = buildMergePrompt(
+      job,
+      merge.stdout.slice(0, separator),
+      merge.stdout.slice(separator + 1),
+    );
+
+    if (new TextEncoder().encode(prompt).byteLength > maxPromptBytes) {
+      throw new Error("The issue is too long");
+    }
+
+    return { type: "prepared", prompt, commit: head };
+  }
+
   // Returns what to ask Claude Code and what to say on the issue, or undefined
   // for a review without anything to check.
   private async readRequest(
-    job: IssueJob,
+    job: Exclude<IssueJob, { kind: "merge" }>,
   ): Promise<{ prompt: string; comment?: string; commentCount?: number } | undefined> {
     switch (job.kind) {
       case "create":
@@ -521,6 +600,18 @@ export class AgentSandbox extends DurableObject<Env> {
 
     const changes = await this.collectChanges();
 
+    if (changes.state === "ready" && changes.checkout.mergeInto !== undefined) {
+      const kept = await this.run(
+        ["/bin/sh", "-c", mergeKeptScript, "merge", changes.checkout.commit],
+        repositoryDirectory,
+        {},
+      );
+
+      if (kept.exitCode !== 0) {
+        throw new Error("The merge was aborted, so the changes on main would be lost");
+      }
+    }
+
     if (changes.state === "no-repository") {
       return { type: "collected", changes: "lost" };
     }
@@ -554,7 +645,7 @@ export class AgentSandbox extends DurableObject<Env> {
         ? await addFixCommit(this.env, changes, {
             // GitHub acts on keywords and mentions in a commit message, so it
             // has no text from the sandbox.
-            message: `${job.kind === "fix" ? "Fix checks" : "Address review"} for #${job.issue}`,
+            message: commitMessage(job),
             allowDependencyChanges,
           })
         : await openPullRequest(this.env, changes, {
@@ -935,6 +1026,17 @@ export function agentCommand(prompt: string, model: string, jsonSchema?: string)
     "--",
     prompt,
   ];
+}
+
+function commitMessage({ kind, issue }: IssueJob): string {
+  switch (kind) {
+    case "fix":
+      return `Fix checks for #${issue}`;
+    case "merge":
+      return mergeMessage(issue);
+    default:
+      return `Address review for #${issue}`;
+  }
 }
 
 function errorMessage(error: unknown): string {

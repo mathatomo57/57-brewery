@@ -21,6 +21,10 @@ const ModelState = z.object({
 	failedCheck: Integer,
 	head: Integer,
 	lastCommit: Integer,
+	mergeWaiting: z.boolean(),
+	mergeFixes: Integer,
+	mergeStopped: z.boolean(),
+	headMain: Integer,
 	pendingComment: z.boolean(),
 });
 const Trace = z.object({
@@ -37,10 +41,14 @@ type ModelState = z.infer<typeof ModelState>;
 
 const traces = Object.entries(
 	import.meta.glob("../spec/traces/*.itf.json", { eager: true, import: "default" }),
-).map(([path, json]) => ({ name: path.slice(path.lastIndexOf("/") + 1), trace: Trace.parse(json) }));
+).map(([path, json]) => ({
+	name: path.slice(path.lastIndexOf("/") + 1),
+	trace: Trace.parse(json),
+}));
 
 const branch = "agent/issue-1-aaaaaaaa";
 // The model counts commits from 1, and 0 is no commit.
+const mainName = (main: number) => `main-${main}`;
 const commitName = (commit: number) => (commit === 0 ? undefined : `commit-${commit}`);
 
 // Stands in for AgentSandbox, GitHub, and a person.
@@ -60,6 +68,12 @@ class Factory {
 	private nextCommit = 1;
 	private head = 0;
 	private checkout = 0;
+	// The commit that the current handler made, and the parents of each merge
+	private made = 0;
+	private main = 1;
+	private headMain = 0;
+	private checkoutMain = 0;
+	private parents = new Map<number, [number, number]>();
 
 	// `before` and `after` are the states of the model. Only the choices that the
 	// model makes at random are read from `after`.
@@ -68,6 +82,7 @@ class Factory {
 			case "labelAgent":
 				this.labels += 1;
 				this.head = 0;
+				this.headMain = 0;
 				this.send({
 					type: "work-requested",
 					request: {
@@ -88,6 +103,41 @@ class Factory {
 				return;
 			case "humanCommit":
 				this.commit();
+				return;
+			case "pushMain":
+				this.main += 1;
+
+				// GitHub lists only open pull requests.
+				if (this.head > 0) {
+					this.send({ type: "main-moved", branch });
+				}
+
+				return;
+			case "inspect":
+				this.take("inspect-branch");
+				this.handle({
+					type: "branch-inspected",
+					branch: {
+						state: "open",
+						head: commitName(this.head) ?? "",
+						parents: this.parentsOf(this.head),
+						main: mainName(this.main),
+					},
+				});
+				return;
+			case "mergeMain":
+				this.merge(after);
+				return;
+			case "recordMerge":
+				this.take("merge-main");
+				this.handle({
+					type: "main-merged",
+					result: {
+						state: "merged",
+						commit: commitName(this.made) ?? "",
+						parents: this.parentsOf(this.made),
+					},
+				});
 				return;
 			case "checksPass":
 				// The factory does nothing when the checks pass.
@@ -128,6 +178,7 @@ class Factory {
 			case "clone":
 				this.take("prepare");
 				this.checkout = this.head;
+				this.checkoutMain = this.main;
 				this.handle({ type: "prepared", prompt: "", commit: commitName(this.head) });
 				return;
 			case "recordStart":
@@ -156,7 +207,7 @@ class Factory {
 				this.write();
 				return;
 			case "recordCommit": {
-				const commit = commitName(this.nextCommit - 1) ?? "";
+				const commit = commitName(this.made) ?? "";
 				this.handle({
 					type: "published",
 					result:
@@ -171,6 +222,7 @@ class Factory {
 				this.send({ type: "comment-finished" });
 				return;
 			case "stepFails":
+			case "mergeFails":
 				this.fail();
 				return;
 			case "restart":
@@ -238,7 +290,45 @@ class Factory {
 			return;
 		}
 
+		const { job } = this.state;
 		this.commit();
+		this.made = this.head;
+
+		if (job?.kind === "create") {
+			this.headMain = this.checkoutMain;
+		} else if (job?.kind === "merge") {
+			this.headMain = this.target();
+			this.parents.set(this.head, [this.checkout, this.headMain]);
+		}
+	}
+
+	private target(): number {
+		const { job } = this.state;
+		return job?.kind === "merge" ? Number(job.target?.slice("main-".length)) : 0;
+	}
+
+	private merge(after: ModelState): void {
+		const target = this.target();
+
+		if (this.headMain >= target) {
+			this.take("merge-main");
+			this.handle({ type: "main-merged", result: { state: "up-to-date" } });
+		} else if (after.handler === "recordMerge") {
+			const parent = this.head;
+			this.commit();
+			this.made = this.head;
+			this.headMain = target;
+			this.parents.set(this.head, [parent, target]);
+		} else {
+			// The model chooses whether there is a conflict.
+			this.take("merge-main");
+			this.handle({ type: "main-merged", result: { state: "conflict" } });
+		}
+	}
+
+	private parentsOf(commit: number): Array<string> {
+		const parents = this.parents.get(commit);
+		return parents ? [commitName(parents[0]) ?? "", mainName(parents[1])] : ["other"];
 	}
 
 	private commit(): void {
@@ -266,8 +356,12 @@ class Factory {
 			reviews: job?.reviews ?? 0,
 			waitingReviews: job?.waitingReviews?.length ?? 0,
 			failedCheck: job?.failedCheck?.commit,
+			mergeWaiting: job?.mergeWaiting ?? false,
+			mergeFixes: job?.mergeFixes ?? 0,
+			mergeStopped: job?.mergeStopped ?? false,
 			pendingComment: pendingComment !== undefined,
 			head: this.head,
+			headMain: this.headMain,
 		};
 	}
 }
@@ -282,8 +376,12 @@ const comparedModel = (model: ModelState) => ({
 	reviews: model.reviews,
 	waitingReviews: model.waitingReviews,
 	failedCheck: commitName(model.failedCheck),
+	mergeWaiting: model.mergeWaiting,
+	mergeFixes: model.mergeFixes,
+	mergeStopped: model.mergeStopped,
 	pendingComment: model.pendingComment,
 	head: model.head,
+	headMain: model.headMain,
 });
 
 describe("the model of a job", () => {
@@ -331,10 +429,15 @@ describe("the model of a job", () => {
 				"approve",
 				"withdrawApproval",
 				"humanCommit",
+				"pushMain",
 				"checksPass",
 				"checksFail",
 				"submitReview",
 				"wake",
+				"inspect",
+				"mergeMain",
+				"recordMerge",
+				"mergeFails",
 				"clone",
 				"skipReview",
 				"recordStart",
@@ -369,6 +472,11 @@ describe("the model of a job", () => {
 				"waiting > done",
 				"approved > publishing",
 				"done > queued",
+				"done > merging",
+				"starting > merging",
+				"publishing > merging",
+				"merging > queued",
+				"merging > done",
 			].toSorted(),
 		);
 		expect(failedAfterLastFix).toBe(true);

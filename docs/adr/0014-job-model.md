@@ -6,7 +6,7 @@ tags: [architecture, testing]
 status: stable
 x-ai-factory-decided: "2027-01-01"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T06:02:56Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
 sources:
   - id: quint
     resource: https://quint.sh/docs/model-based-testing
@@ -22,7 +22,7 @@ sources:
 ## 決定
 
 - [`spec/issue-job.qnt`](../../spec/issue-job.qnt) に、実行の進み方だけを Quint で書く。コンテナや GitHub API の細かい動作は書かない
-- 実行の状態や上限を変えるときは、先にモデルを変え、`quint verify` で全状態を検査する
+- 実行の状態や上限を変えるときは、先にモデルを変え、`quint verify` で全状態を検査する。状態の数を抑えるため、検査では回数の上限をコードより小さくする
 - [`spec/generate-traces.sh`](../../spec/generate-traces.sh) でモデルから手順を作り、`spec/traces/` に保存する
 - [`test/issue-job-spec.test.ts`](../../test/issue-job-spec.test.ts) で同じ手順を [0013](0013-job-decisions.md) の `decide` に渡し、1 手ごとに状態を比べる
 - モデルとコードが違ったら、ADR と今の動作からどちらが正しいかを決める。テストを通すためだけに、モデルや比べる値を変えない

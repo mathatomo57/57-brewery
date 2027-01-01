@@ -13,13 +13,15 @@ rm -f traces/*.itf.json
 quint --step traceStep --n-traces 40 --max-samples 400 --max-steps 40 \
 	--out-itf 'traces/{seq}.itf.json'
 
+states="noFailureAfterLastFix noFixAfterReview noCleanMerge noConflictResolved noMergeLimit"
+
 # Finding a state ends with an error, because it counts as a broken invariant.
 # So the trace is checked instead.
-for state in noFailureAfterLastFix noFixAfterReview; do
-	quint --step directStep --invariant "$state" --max-samples 20000 --max-steps 80 \
+for state in $states; do
+	quint --step directStep --invariant "$state" --max-samples 20000 --max-steps 120 \
 		--out-itf "traces/$state.itf.json" >/dev/null 2>&1 &
 done
 wait
-for state in noFailureAfterLastFix noFixAfterReview; do
+for state in $states; do
 	test -s "traces/$state.itf.json"
 done
