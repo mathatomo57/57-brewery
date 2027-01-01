@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+  <img src="assets/logo-light.png" alt="五七酒造" width="420">
+</picture>
+
 # 57-brewery
 
 GitHub の Issue にラベルを付けると、Claude Code がコンテナの中で作業し、PR を作る個人用のシステムです。Cloudflare Workers、Durable Objects、Containers で動きます。
