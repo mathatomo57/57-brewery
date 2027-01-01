@@ -46,7 +46,7 @@ sequenceDiagram
   participant GitHub
   participant Worker
   participant コンテナ as コンテナ（Claude Code）
-  オーナー->>GitHub: Issue に agent ラベルを付ける
+  オーナー->>GitHub: Issue に 57-brewer ラベルを付ける
   GitHub->>Worker: 通知
   Worker->>コンテナ: リポジトリを clone し、作業を頼む
   コンテナ-->>Worker: 変更したファイル

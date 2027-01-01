@@ -1,7 +1,14 @@
 import type { CheckFailure, TaskStatus } from "../sandbox/sandbox";
 import type { MergeResult } from "../github/branches";
-import { comments, maxFixAttempts, maxMergeFixes, maxReviews } from "./issue-job";
-import type { IssueJob, IssueRequest, ReviewReference } from "./issue-job";
+import {
+	commentFor,
+	comments,
+	maxFixAttempts,
+	maxMergeFixes,
+	maxReviews,
+	pullNumber,
+} from "./issue-job";
+import type { IssueComment, IssueJob, IssueRequest, ReviewReference } from "./issue-job";
 import type { BranchState } from "./merge";
 import type { CommitResult, PublishResult } from "./publish";
 import { parseJudgment } from "./review";
@@ -16,8 +23,9 @@ export type JobState = {
 	approved: boolean;
 	hasSavedChanges: boolean;
 	approvalDeadline: number | undefined;
-	// The text of a comment that is not known to have been sent
-	pendingComment: string | undefined;
+	// A comment that is not known to have been sent. Its destination is kept with
+	// it, because the job can be about something else by the time it is sent.
+	pendingComment: IssueComment | undefined;
 };
 
 export type JobEvent =
@@ -41,7 +49,7 @@ export type JobEvent =
 	| { type: "operation-failed"; error: string };
 
 export type JobAction =
-	| { type: "comment"; text: string }
+	| { type: "comment"; comment: IssueComment }
 	| { type: "send-pending-comment" }
 	// Builds the prompt and clones the repository into a new container
 	| { type: "prepare" }
@@ -140,7 +148,7 @@ function requestFix(state: JobState, failure: CheckFailure, now: number): Decisi
 	if (job.fixAttempts >= maxFixAttempts) {
 		return {
 			state,
-			actions: [{ type: "comment", text: comments.couldNotFix(job.prUrl ?? "") }],
+			actions: [commentOnPull(job, comments.couldNotFix())],
 		};
 	}
 
@@ -168,7 +176,7 @@ function requestReview(
 			state: { ...state, job: { ...seen, reviewLimitReported: true } },
 			actions: job.reviewLimitReported
 				? []
-				: [{ type: "comment", text: comments.reviewLimit(job.prUrl ?? "") }],
+				: [commentOnPull(job, comments.reviewLimit())],
 		};
 	}
 
@@ -194,6 +202,11 @@ function requestMerge(state: JobState, branch: string, now: number): Decision {
 	return job.phase === "done"
 		? { state: { ...state, job: continueRun(waiting) }, alarm: now, actions: [] }
 		: { state: { ...state, job: waiting }, actions: [] };
+}
+
+// For an event of the pull request that does not start any work
+function commentOnPull(job: IssueJob, text: string): JobAction {
+	return { type: "comment", comment: { text, pull: pullNumber(job) } };
 }
 
 function queueFix(job: IssueJob, failedRunId: number): IssueJob {
@@ -341,7 +354,7 @@ function continueJob(
 		}
 
 		if (event.type === "operation-failed") {
-			return endMerging(state, job, now, comments.mergeFailed(job.prUrl ?? "", event.error));
+			return endMerging(state, job, now, comments.mergeFailed(event.error));
 		}
 	}
 
@@ -393,7 +406,7 @@ function startTask(
 		(job.kind === "review-fix" && commit !== job.reviewedCommit)
 	) {
 		const moved = { ...job, failedCheck: undefined };
-		return end(state, moved, comments.branchMoved(job.prUrl ?? ""), now);
+		return end(state, moved, comments.branchMoved(), now);
 	}
 
 	const next = job.kind === "review-check" ? { ...job, reviewedCommit: commit, commentCount } : job;
@@ -455,7 +468,7 @@ function endMerge(
 
 			if (mergeFixes >= maxMergeFixes) {
 				const stopped = { ...job, mergeWaiting: false, mergeStopped: true };
-				return endMerging(state, stopped, now, comments.mergeLimit(job.prUrl ?? ""));
+				return endMerging(state, stopped, now, comments.mergeLimit());
 			}
 
 			return {
@@ -478,7 +491,7 @@ function endMerging(state: JobState, job: IssueJob, now: number, text?: string):
 		state: {
 			...state,
 			job: continueRun(job),
-			pendingComment: text ?? state.pendingComment,
+			pendingComment: text === undefined ? state.pendingComment : commentFor(job, text),
 		},
 		alarm: now,
 		actions: text === undefined ? [] : [{ type: "send-pending-comment" }],
@@ -523,7 +536,7 @@ function endReviewCheck(
 	const confirmed = points.filter(({ verdict }) => verdict === "valid");
 
 	if (confirmed.length === 0) {
-		return end(state, job, comments.reviewRejected(job.prUrl ?? "", points), now);
+		return end(state, job, comments.reviewRejected(points), now);
 	}
 
 	// The fix starts in a new container, without files that the check changed.
@@ -531,7 +544,7 @@ function endReviewCheck(
 		state: {
 			...state,
 			job: { ...job, kind: "review-fix", phase: "queued", points: confirmed, fixAttempts: 0 },
-			pendingComment: comments.reviewConfirmed(points),
+			pendingComment: commentFor(job, comments.reviewConfirmed(points)),
 		},
 		alarm: now,
 		actions: [{ type: "stop-container" }, { type: "send-pending-comment" }],
@@ -544,7 +557,7 @@ function endPublishing(
 	published: Extract<JobEvent, { type: "published" }>["result"],
 	now: number,
 ): Decision {
-	const { result = "", deniedOperations, prUrl = "" } = job;
+	const { result = "", deniedOperations } = job;
 
 	switch (published.state) {
 		case "needs-approval":
@@ -563,7 +576,7 @@ function endPublishing(
 					...state,
 					job: { ...job, phase: "waiting" },
 					approvalDeadline: now + approvalTimeLimit,
-					pendingComment: comments.needsApproval(published.paths),
+					pendingComment: commentFor(job, comments.needsApproval(job, published.paths)),
 				},
 				alarm: now,
 				actions: [{ type: "send-pending-comment" }],
@@ -582,8 +595,8 @@ function endPublishing(
 				state,
 				recordCommit(job, published.commit),
 				job.kind === "merge"
-					? comments.mergeCommitted(prUrl, result, deniedOperations)
-					: comments.fixCommitted(prUrl, result, deniedOperations),
+					? comments.mergeCommitted(result, deniedOperations)
+					: comments.fixCommitted(result, deniedOperations),
 				now,
 			);
 	}
@@ -596,15 +609,15 @@ function recordCommit(job: IssueJob, commit: string): IssueJob {
 }
 
 function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decision {
-	const { result = "", deniedOperations, prUrl = "" } = job;
+	const { result = "", deniedOperations } = job;
 
 	switch (job.kind) {
 		case "fix":
-			return end(state, job, comments.couldNotFix(prUrl, result, deniedOperations), now);
+			return end(state, job, comments.couldNotFix(result, deniedOperations), now);
 		case "review-fix":
-			return end(state, job, comments.reviewUnchanged(prUrl, result, deniedOperations), now);
+			return end(state, job, comments.reviewUnchanged(result, deniedOperations), now);
 		case "merge":
-			return end(state, job, comments.mergeUnchanged(prUrl, result, deniedOperations), now);
+			return end(state, job, comments.mergeUnchanged(result, deniedOperations), now);
 		default:
 			return end(state, job, comments.noChanges(result, deniedOperations), now);
 	}
@@ -624,7 +637,7 @@ function end(state: JobState, job: IssueJob, text: string, now: number): Decisio
 			approved: false,
 			hasSavedChanges: false,
 			approvalDeadline: undefined,
-			pendingComment: text,
+			pendingComment: commentFor(job, text),
 		},
 		// Sends the comment if a restart stops the actions, and continues the run.
 		alarm: now,

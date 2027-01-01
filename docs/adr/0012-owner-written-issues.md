@@ -6,7 +6,7 @@ tags: [security, github]
 status: stable
 x-ai-factory-decided: "2026-12-31"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:01:02Z" }
 ---
 
 # 0012 オーナーが書いた Issue だけで作業を始める
@@ -17,7 +17,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
 
 ## 決定
 
-- `agent` と `allow-deps` のラベルは、オーナーが書いた Issue に、オーナーが付けたときだけ受け付ける
+- `57-brewer` と `allow-deps` のラベルは、オーナーが書いた Issue に、オーナーが付けたときだけ受け付ける
 - ほかの人の提案を進めるときは、オーナーが内容を確認し、自分の Issue に書き直す
 
 本文を読んでからラベルを付ける運用だけに頼る案は、見落としを防げないため採用しませんでした。

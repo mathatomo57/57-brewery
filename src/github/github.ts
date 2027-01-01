@@ -6,6 +6,17 @@ const GitObject = z.object({ sha: z.string() });
 const Commit = z.object({ tree: GitObject });
 const PullRequest = z.object({ html_url: z.string(), number: z.number() });
 
+export async function addLabel(
+	token: string,
+	repository: string,
+	number: number,
+	label: string,
+): Promise<void> {
+	await call(token, repository, "POST", `/issues/${number}/labels`, z.unknown(), {
+		labels: [label],
+	});
+}
+
 export type CommitOptions = {
 	token: string;
 	repository: string;

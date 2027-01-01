@@ -8,13 +8,20 @@ const readme: ChangedFile = { path: "README.md", deleted: true };
 const manifest: ChangedFile = { path: "web/package.json", deleted: true };
 const options = { title: "Title", body: "Body", branch: "agent/x", allowDependencyChanges: false };
 const requests: Array<{ call: string; body: string }> = [];
+let labelStatus = 200;
 
 beforeEach(() => {
 	requests.length = 0;
+	labelStatus = 200;
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
 		const { pathname } = new URL(request.url);
 		requests.push({ call: `${request.method} ${pathname}`, body: await request.text() });
+
+		if (pathname.endsWith("/labels")) {
+			return Response.json({}, { status: labelStatus });
+		}
+
 		return Response.json({
 			id: 1,
 			token: "t",
@@ -47,13 +54,23 @@ describe("openPullRequest", () => {
 			{ ...options, allowDependencyChanges: true },
 		);
 		expect(result).toMatchObject({ state: "opened", number: 7, branch: "agent/x" });
-		expect(requests.at(-1)?.call).toBe("POST /repos/test-owner/test-repo/pulls");
-		expect(requests.at(-1)?.body).toContain("web/package.json");
+		const pullRequest = requests.find(({ call }) => call.endsWith("/pulls"));
+		expect(pullRequest?.body).toContain("web/package.json");
 	});
 
 	it("opens a pull request without approval when no dependency changes", async () => {
 		const result = await openPullRequest(env, { checkout, files: [readme] }, options);
 		expect(result.state).toBe("opened");
+	});
+
+	it.each([200, 422])("labels the pull request, and keeps it when GitHub answers %i", async (status) => {
+		labelStatus = status;
+		const result = await openPullRequest(env, { checkout, files: [readme] }, options);
+		expect(result).toMatchObject({ state: "opened", number: 7 });
+		expect(requests.at(-1)).toEqual({
+			call: "POST /repos/test-owner/test-repo/issues/7/labels",
+			body: JSON.stringify({ labels: ["57-brewer"] }),
+		});
 	});
 
 	it.each([

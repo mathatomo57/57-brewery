@@ -6,7 +6,7 @@ tags: [cost]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: partial
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:56:15Z" }
 sources:
   - id: pr-5
     resource: https://github.com/mathatomo57/57-brewery/pull/5
@@ -42,5 +42,5 @@ sources:
 
 ## 結果
 
-- 上限に達したら、理由を Issue に報告して止める
+- 上限に達したら、理由を [Issue か PR](0017-comment-destination.md) に報告して止める
 - 自動修正で直らないものは人が引き継ぐ
