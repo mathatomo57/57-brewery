@@ -1,7 +1,7 @@
 {
 	"display_information": {
 		"name": "57-brewer",
-		"description": "GitHub で操作が必要になったことを知らせる",
+		"description": "57-breweryの相談相手。作業の状況や設計の質問に答え、操作が必要なときに知らせる",
 		"background_color": "#c8321f"
 	},
 	"features": {
@@ -12,10 +12,14 @@
 	},
 	"oauth_config": {
 		"scopes": {
-			"bot": ["chat:write"]
+			"bot": ["channels:history", "chat:write", "groups:history"]
 		}
 	},
 	"settings": {
+		"event_subscriptions": {
+			"request_url": "https://YOUR-WORKER.workers.dev/slack/events",
+			"bot_events": ["message.channels", "message.groups"]
+		},
 		"org_deploy_enabled": false,
 		"socket_mode_enabled": false,
 		"token_rotation_enabled": false

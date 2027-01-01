@@ -3,8 +3,10 @@ import { parseRepository } from "../github/github";
 import { GitHubError } from "../github/github-api";
 import { openPullRequest } from "../factory/publish";
 import { maxPromptBytes } from "../sandbox/sandbox";
+import { handleSlackEvent } from "./slack-events";
 import { handleWebhook } from "./webhook";
 
+export { Conversation } from "../chat/conversation";
 export { Schedule } from "../factory/schedule";
 export { Outbound } from "../sandbox/outbound";
 export { AgentSandbox } from "../sandbox/sandbox";
@@ -40,9 +42,15 @@ async function isAuthorized(request: Request, token: string): Promise<boolean> {
 
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-		// GitHub signs its requests instead of sending the API token.
-		if (new URL(request.url).pathname === "/github/webhook") {
+		const { pathname } = new URL(request.url);
+
+		// GitHub and Slack sign their requests instead of sending the API token.
+		if (pathname === "/github/webhook") {
 			return handleWebhook(request, env, ctx);
+		}
+
+		if (pathname === "/slack/events") {
+			return handleSlackEvent(request, env, ctx);
 		}
 
 		if (!(await isAuthorized(request, env.API_TOKEN))) {
@@ -52,8 +60,7 @@ export default {
 			});
 		}
 
-		const url = new URL(request.url);
-		const match = /^\/sandboxes\/([^/]+)\/(repository|task|diff|pr)$/.exec(url.pathname);
+		const match = /^\/sandboxes\/([^/]+)\/(repository|task|diff|pr)$/.exec(pathname);
 
 		if (!match) {
 			return new Response("Not found", { status: 404 });

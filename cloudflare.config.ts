@@ -41,11 +41,14 @@ export default defineConfig(({ mode }) => ({
       // The bots whose reviews also start work, separated by spaces
       GITHUB_REVIEWER_BOT_IDS: bindings.text(setting("GITHUB_REVIEWER_BOT_IDS", mode)),
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
-      // Without a channel, nothing is sent to Slack, and no token is needed.
+      // Without a channel, Slack is not used, and its two secrets are not needed.
       SLACK_CHANNEL_ID: bindings.text(slackChannel),
-      // The Slack user that the notices mention
+      // The Slack user that the notices mention, and the only one that gets answers
       SLACK_OWNER_ID: bindings.text(optionalSetting("SLACK_OWNER_ID")),
-      ...(slackChannel && { SLACK_BOT_TOKEN: bindings.secret() }),
+      ...(slackChannel && {
+        SLACK_BOT_TOKEN: bindings.secret(),
+        SLACK_SIGNING_SECRET: bindings.secret(),
+      }),
     },
     exports: {
       AgentSandbox: exports.durableObject({
@@ -53,6 +56,7 @@ export default defineConfig(({ mode }) => ({
         container: agentSandbox,
       }),
       Schedule: exports.durableObject({ storage: "sqlite" }),
+      Conversation: exports.durableObject({ storage: "sqlite" }),
     },
   },
   containers: [agentSandbox],

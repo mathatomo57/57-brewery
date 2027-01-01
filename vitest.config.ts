@@ -33,6 +33,7 @@ export default defineConfig({
 					SLACK_CHANNEL_ID: "C01",
 					SLACK_OWNER_ID: "U01",
 					SLACK_BOT_TOKEN: "test-slack-token",
+					SLACK_SIGNING_SECRET: "test-signing-secret",
 					GITHUB_APP_PRIVATE_KEY: privateKey
 						.export({ type: "pkcs8", format: "der" })
 						.toString("base64"),

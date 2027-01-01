@@ -4,7 +4,7 @@ title: システム構成と作業の流れ
 description: 構成要素のつながり、Issue から PR のマージまでの流れ、安全のための決まり。全体を知りたいときに最初に読む。
 tags: [architecture, security]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T15:18:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
 ---
 
 # システム構成と作業の流れ
@@ -25,6 +25,7 @@ flowchart TB
     Worker["Worker<br/>通知の署名と送信者を確認"]
     Sandbox["AgentSandbox（Durable Object）<br/>実行の状態を保存し、進め方を決める"]
     Container["コンテナ<br/>Claude Code が作業する"]
+    Conversation["Conversation（Durable Object）<br/>Slack のスレッドごとに会話を保存し、答える"]
     Outbound["Outbound<br/>許可した通信だけを通す"]
     Gateway["AI Gateway<br/>1 日の利用料を制限"]
   end
@@ -38,6 +39,12 @@ flowchart TB
   Worker --> Sandbox
   Sandbox -- "PR、コメント" --> Repository
   Sandbox -- "操作が必要なことを通知" --> Slack
+  People -- "質問、相談" --> Slack
+  Slack -- "オーナーの発言" --> Worker
+  Worker --> Conversation
+  Conversation -- "返事" --> Slack
+  Conversation -- "Issue、PR、ファイルを読む" --> Repository
+  Conversation --> Gateway
   Sandbox -- "作業を頼み、変更を読み取る" --> Container
   Container -- "すべての通信" --> Outbound
   Outbound --> Gateway
@@ -84,7 +91,7 @@ sequenceDiagram
 
 - 書く場所はコメントの文章と一緒に保存する。送る前に新しい実行が始まっても、元の場所に書くため
 - `allow-deps` ラベルは Issue に付けたときだけ受け付ける。PR に書く承認の依頼には Issue の番号を入れる
-- オーナーの操作が必要なものは、Slack でも知らせる（[Slack で通知を受け取る](slack.md)）
+- オーナーの操作が必要なものは、Slack でも知らせる（[Slack で通知を受け取り、会話する](slack.md)）
 - PR に書くときは GitHub のトークンに Pull requests の書き込み権限を付ける。Issues の権限は付けない
 
 ## 安全のための決まり
@@ -96,7 +103,8 @@ sequenceDiagram
 - `main` が進んだら、開いている PR に取り込む。人がコミットを追加した PR には取り込まない
 - 依存関係のファイルが変わったら、オーナーが `allow-deps` ラベルを付けるまで PR を作らない
 - 1 回の作業は 30 分まで。Claude の利用料は AI Gateway で 1 日の上限を決める
-- Slack には、Claude Code の出力を送らない
+- Slack には、作業中の Claude Code の出力を送らない
+- Slack で会話する Claude は GitHub を読むだけで、変更はできない。答えるのはオーナーだけ
 - PR のマージは人が行う
 
 決めた理由は [ADR](adr/index.md) にあります。
