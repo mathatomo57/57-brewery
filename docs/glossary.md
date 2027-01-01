@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 ---
 
 # 用語集
@@ -15,7 +15,8 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
 
 | 用語 | 意味 | コードでの名前 |
 |---|---|---|
-| 依頼 | 作業のきっかけになる、オーナーが書いた Issue。ラベルを付けた時点のタイトルと本文を指示に使う | `IssueRequest` |
+| 依頼 | 作業のきっかけになる Issue。オーナーが書いたものか、予定から作ったもの。指示には、ラベルを付けた時点のタイトルと本文か、予定の控えを使う | `IssueRequest` |
+| 予定 | 決まった日時に依頼を作るために、オーナーが Issue で登録したもの。[ADR 0020](adr/0020-schedule.md) で扱いを決めた | `Schedule` |
 | オーナー | 作業の開始と承認ができる、ただ 1 人の GitHub ユーザー | `GITHUB_OWNER_ID` |
 | 実行 | 1 つの依頼に対する 1 回分の作業。開始から報告まで | `IssueJob` |
 | 対象リポジトリ | ファクトリーが作業するリポジトリ。一覧にないリポジトリの通知は無視する | `GITHUB_REPOSITORIES` |
@@ -41,6 +42,8 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
 flowchart LR
   オーナー -- ラベルを付ける --> 依頼
   オーナー -- 許可する --> 承認
+  オーナー -- 登録する --> 予定
+  予定 -- 1 対 多 --> 依頼
   依頼 -- 1 対 多 --> 実行
   進行役 -- 進める --> 実行
   実行 -- 使う --> 作業場

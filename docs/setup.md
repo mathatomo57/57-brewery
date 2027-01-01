@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T13:59:16Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 ---
 
 # 画面で行う設定
@@ -50,7 +50,7 @@ App の名前は `57-brewer`。クライアント ID は `settings.env` の `GIT
 [ADR 0011](adr/0011-several-repositories.md) で決めた、対象リポジトリを増やす手順です。
 
 1. GitHub App のインストール先の設定で、リポジトリへのアクセスを許可する
-2. リポジトリに `57-brewer` と `allow-deps` のラベルを作る
+2. リポジトリに `57-brewer` と `allow-deps` のラベルを作る。予定を使うなら `57-brewer:schedule` も作り、フォームをコピーする（[定期的に作業を頼む](schedule.md)）
 3. `settings.env` の `GITHUB_REPOSITORIES` に追加し、デプロイする
 4. PR で検査を実行する `.github/workflows/check.yml` を用意する。別の名前では自動修正が動かない
 5. ビルドやテストの方法を、リポジトリの `CLAUDE.md` に書く
@@ -68,25 +68,26 @@ App の名前は `57-brewer`。クライアント ID は `settings.env` の `GIT
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | 新しい鍵を作り、同じ手順で変換して Worker に登録する。動作を確認してから、GitHub App の画面で古い鍵を削除する |
 | `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、すぐに GitHub App の Webhook の Secret も同じ値に変える。両方が揃うまでの通知は拒否される |
 
-Worker への登録は `npx cf deploy --secrets-file <ファイル>` で行う。最初のデプロイと、値を入れ替えるときだけ必要になる。登録した値は Worker に残るので、ふだんのデプロイでは渡さない。
+Worker への登録は `npm run deploy -- --secrets-file <ファイル>` で行う。最初のデプロイと、値を入れ替えるときだけ必要になる。登録した値は Worker に残るので、ふだんのデプロイでは渡さない。
 
 ローカルで使う値は、[`.dev.vars.example`](../.dev.vars.example) をコピーした `.dev.vars` に置き、コミットしない。
 
 ## ラベル
 
-[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md)、[ADR 0012](adr/0012-owner-written-issues.md) に合わせる。どちらのラベルも、オーナーが書いた Issue でだけ有効になる。
+[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md)、[ADR 0012](adr/0012-owner-written-issues.md) に合わせる。どのラベルも、オーナーが書いた Issue で有効になる。`57-brewer` と `allow-deps` は、予定から作った Issue でも使える。
 
 | ラベル | 意味 | 付けてよい人 |
 |---|---|---|
 | `57-brewer` | この Issue で作業を始める。ファクトリーが作った PR にも、見分けるために自動で付く | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても無視される |
 | `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認 | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても承認にならない |
+| `57-brewer:schedule` | Issue の内容を予定として登録する。外すと止まる（[定期的に作業を頼む](schedule.md)） | オーナーだけ。ほかの人が付けても無視される |
 
 ## デプロイ
 
 Docker が必要。
 
 1. `main` の検査が成功していることを確認する
-2. `npx cf deploy` を実行する。シークレットの値は要らない
+2. `npm run deploy` を実行する。シークレットの値は要らない
 3. 署名のない Webhook と、トークンのない API へのリクエストに 401 が返ることを確認する
 
 ## リリース

@@ -1,0 +1,60 @@
+name: 予定を登録する
+description: 決まった日時に Claude Code へ作業を頼む。オーナーが書いたものだけが登録される
+labels: ["57-brewer:schedule"]
+body:
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: 頻度
+      options:
+        - 毎日
+        - 毎週月曜日
+        - 毎週火曜日
+        - 毎週水曜日
+        - 毎週木曜日
+        - 毎週金曜日
+        - 毎週土曜日
+        - 毎週日曜日
+        - 毎月1日
+    validations:
+      required: true
+  - type: dropdown
+    id: time
+    attributes:
+      label: 時刻
+      description: 日本時間
+      options:
+        - "0:00"
+        - "1:00"
+        - "2:00"
+        - "3:00"
+        - "4:00"
+        - "5:00"
+        - "6:00"
+        - "7:00"
+        - "8:00"
+        - "9:00"
+        - "10:00"
+        - "11:00"
+        - "12:00"
+        - "13:00"
+        - "14:00"
+        - "15:00"
+        - "16:00"
+        - "17:00"
+        - "18:00"
+        - "19:00"
+        - "20:00"
+        - "21:00"
+        - "22:00"
+        - "23:00"
+      default: 9
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: 頼みたいこと
+      description: 毎回、この文章のとおりに作業する
+    validations:
+      required: true

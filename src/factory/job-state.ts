@@ -619,8 +619,16 @@ function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decisio
 		case "merge":
 			return end(state, job, comments.mergeUnchanged(result, deniedOperations), now);
 		default:
-			return end(state, job, comments.noChanges(result, deniedOperations), now);
+			return job.scheduled
+				? closeWithoutChanges(state, job, now)
+				: end(state, job, comments.noChanges(result, deniedOperations), now);
 	}
+}
+
+function closeWithoutChanges(state: JobState, job: IssueJob, now: number): Decision {
+	const text = comments.nothingToDo(job.result ?? "", job.deniedOperations);
+	const decision = end(state, job, text, now);
+	return { ...decision, state: { ...decision.state, pendingComment: { text, close: true } } };
 }
 
 // The next run needs the same approval, so it is kept.

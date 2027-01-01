@@ -290,6 +290,18 @@ describe("ending a job", () => {
 		expect(decision.alarm).toBe(now);
 	});
 
+	it("closes the issue of a schedule when nothing changed", () => {
+		const done = jobIn("publishing", { result: "Done", scheduled: true });
+		const job: IssueJob = { ...done, kind: "create" };
+		const noChanges = { type: "published", result: { state: "no-changes" } } as const;
+		const decision = decide(stateIn("publishing", { job }), noChanges, now);
+		expect(decision.state.job?.phase).toBe("done");
+		expect(decision.state.pendingComment).toEqual({
+			text: comments.nothingToDo("Done"),
+			close: true,
+		});
+	});
+
 	it("adds the summary of the task to the approval request", () => {
 		const job = jobIn("publishing", { result: "Done" });
 		const decision = decide(

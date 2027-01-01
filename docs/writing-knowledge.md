@@ -4,7 +4,7 @@ title: 文書の書き方
 description: ADR や用語を OKF v0.3 の形式で追加、変更、廃止する手順。
 tags: [documentation]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 sources:
   - id: okf-spec
     resource: https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
@@ -14,6 +14,12 @@ sources:
 # 文書の書き方
 
 `docs/` は Open Knowledge Format（OKF）v0.3 の形式で書きます。[^okf-spec] 1 つのファイルで 1 つの話題を扱い、先頭の YAML にその文書の情報を書きます。
+
+## ADR に書くこと
+
+ADR には変えるときに設計から考え直す必要がある選択と、その理由だけを書きます。信頼する相手、部品の分け方、データの置き場所、使うサービスなどです。
+
+機能の使い方や細かい動作、運用の決まりは `docs/` の別の文書に書き、ADR からリンクします。たとえば予定の機能では、設計を [ADR 0020](adr/0020-schedule.md) に、使い方を [定期的に作業を頼む](schedule.md) に分けています。
 
 ## ADR を追加する
 
