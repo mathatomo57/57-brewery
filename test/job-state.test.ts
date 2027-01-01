@@ -71,7 +71,7 @@ describe("which events each phase accepts", () => {
 		["a prepared container", prepared("b"), ["starting"]],
 		["a started task", { type: "task-started" }, ["starting"]],
 		["an ended task", succeeded, ["working"]],
-		["lost changes", { type: "collected", found: false }, ["publishing"]],
+		["lost changes", { type: "collected", changes: "lost" }, ["publishing"]],
 		["a pull request", { type: "published", result: { state: "no-changes" } }, ["publishing"]],
 		["a failure", { type: "operation-failed", error: "e" }, ["starting", "publishing"]],
 		["a finished comment", { type: "comment-finished" }, []],
@@ -216,8 +216,21 @@ describe("ending a job", () => {
 		expect(actions).toEqual([{ type: "collect-changes" }]);
 	});
 
+	it.each([
+		{ kind: "create" as const, text: comments.noChanges("Done") },
+		{ kind: "fix" as const, failedRunId: 1, text: comments.couldNotFix(url, "Done") },
+	])("ends a $kind job without changes", ({ text, ...kind }) => {
+		const { state } = decide(
+			stateIn("publishing", { job: { ...jobIn("publishing", { result: "Done" }), ...kind } }),
+			{ type: "collected", changes: "none" },
+			now,
+		);
+		expect(state.job?.phase).toBe("done");
+		expect(state.pendingComment).toBe(text);
+	});
+
 	it("stops the container before it publishes", () => {
-		const decision = decide(stateIn("publishing"), { type: "collected", found: true }, now);
+		const decision = decide(stateIn("publishing"), { type: "collected", changes: "saved" }, now);
 		expect(typesOf(decision.actions)).toEqual(["stop-container", "publish"]);
 	});
 
@@ -260,7 +273,7 @@ describe("ending a job", () => {
 
 	it.each<[string, Phase, JobEvent]>([
 		["the task is lost", "working", { type: "task-ended", status: { state: "lost" } }],
-		["no changes are found", "publishing", { type: "collected", found: false }],
+		["no changes are found", "publishing", { type: "collected", changes: "lost" }],
 		["the saved changes are gone", "approved", { type: "alarm" }],
 	])("keeps the approval for the next run when %s", (_description, phase, event) => {
 		const { state } = decide(stateIn(phase, { approved: true }), event, now);

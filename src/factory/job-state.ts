@@ -27,7 +27,7 @@ export type JobEvent =
 	| { type: "prepared"; prompt: string; commit: string | undefined }
 	| { type: "task-started" }
 	| { type: "task-ended"; status: TaskStatus }
-	| { type: "collected"; found: boolean }
+	| { type: "collected"; changes: "saved" | "none" | "lost" }
 	| { type: "published"; result: Exclude<PublishResult | CommitResult, { state: "refused" }> }
 	| { type: "operation-failed"; error: string };
 
@@ -219,10 +219,15 @@ function continueJob(
 	}
 
 	if (event.type === "collected" && job.phase === "publishing") {
-		// Nothing reads the container after this.
-		return event.found
-			? { state, actions: [{ type: "stop-container" }, { type: "publish" }] }
-			: loseChanges(state, job, now);
+		switch (event.changes) {
+			case "saved":
+				// Nothing reads the container after this.
+				return { state, actions: [{ type: "stop-container" }, { type: "publish" }] };
+			case "none":
+				return endWithoutChanges(state, job, now);
+			case "lost":
+				return loseChanges(state, job, now);
+		}
 	}
 
 	if (event.type === "published" && job.phase === "publishing") {
@@ -285,14 +290,7 @@ function endPublishing(
 				actions: [{ type: "send-pending-comment" }],
 			};
 		case "no-changes":
-			return end(
-				state,
-				job,
-				job.kind === "fix"
-					? comments.couldNotFix(prUrl, result, deniedOperations)
-					: comments.noChanges(result, deniedOperations),
-				now,
-			);
+			return endWithoutChanges(state, job, now);
 		case "opened":
 			return end(
 				state,
@@ -308,6 +306,15 @@ function endPublishing(
 				now,
 			);
 	}
+}
+
+function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decision {
+	const { result = "", deniedOperations, prUrl = "" } = job;
+	const text =
+		job.kind === "fix"
+			? comments.couldNotFix(prUrl, result, deniedOperations)
+			: comments.noChanges(result, deniedOperations);
+	return end(state, job, text, now);
 }
 
 // The next run needs the same approval, so it is kept.

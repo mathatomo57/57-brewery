@@ -430,7 +430,7 @@ export class AgentSandbox extends DurableObject<Env> {
   // the pull request can still be made once the container has stopped.
   private async collectChangesForJob(): Promise<JobEvent> {
     if (!this.container.running) {
-      return { type: "collected", found: false };
+      return { type: "collected", changes: "lost" };
     }
 
     // Nothing can change the files between this point and the pull request.
@@ -441,18 +441,22 @@ export class AgentSandbox extends DurableObject<Env> {
     const changes = await this.collectChanges();
 
     if (changes.state === "no-repository") {
-      return { type: "collected", found: false };
+      return { type: "collected", changes: "lost" };
     }
 
     if (changes.state !== "ready") {
       throw new Error(changes.state === "rejected" ? changes.error : "A task is still running");
     }
 
+    if (changes.files.length === 0) {
+      return { type: "collected", changes: "none" };
+    }
+
     this.ctx.storage.kv.put(savedChangesKey, {
       checkout: changes.checkout,
       files: changes.files,
     } satisfies SavedChanges);
-    return { type: "collected", found: true };
+    return { type: "collected", changes: "saved" };
   }
 
   // Uses the saved changes, so it does not matter whether the container runs.
