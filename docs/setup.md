@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T15:18:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
 ---
 
 # 画面で行う設定
@@ -67,7 +67,8 @@ App の名前は `57-brewer`。クライアント ID は `settings.env` の `GIT
 | `API_TOKEN` | Worker の API を呼ぶときの `Authorization: Bearer` の値（[`src/entry/index.ts`](../src/entry/index.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、呼び出し元の値も変える |
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | 新しい鍵を作り、同じ手順で変換して Worker に登録する。動作を確認してから、GitHub App の画面で古い鍵を削除する |
 | `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、すぐに GitHub App の Webhook の Secret も同じ値に変える。両方が揃うまでの通知は拒否される |
-| `SLACK_BOT_TOKEN` | Slack への投稿（[`src/slack/slack.ts`](../src/slack/slack.ts)）。`SLACK_CHANNEL_ID` を設定したときだけ必要 | [Slack で通知を受け取る](slack.md)の手順でアプリを作り、ワークスペースにインストールする | アプリの画面でトークンを無効にしてインストールし直し、新しいトークンを Worker に登録する |
+| `SLACK_BOT_TOKEN` | Slack への投稿（[`src/slack/slack.ts`](../src/slack/slack.ts)）。`SLACK_CHANNEL_ID` を設定したときだけ必要 | [Slack で通知を受け取り、会話する](slack.md)の手順でアプリを作り、ワークスペースにインストールする | アプリの画面でトークンを無効にしてインストールし直し、新しいトークンを Worker に登録する |
+| `SLACK_SIGNING_SECRET` | Slack からの通知の署名の検証（[`src/entry/slack-events.ts`](../src/entry/slack-events.ts)）。`SLACK_CHANNEL_ID` を設定したときだけ必要 | Slack アプリの「Basic Information」の画面にある Signing Secret を使う | 同じ画面で作り直し、新しい値を Worker に登録する |
 
 Worker への登録は `npm run deploy -- --secrets-file <ファイル>` で行う。最初のデプロイと、値を入れ替えるときだけ必要になる。登録した値は Worker に残るので、ふだんのデプロイでは渡さない。
 

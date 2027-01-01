@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T15:18:36Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
 ---
 
 # 用語集
@@ -34,6 +34,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T15:18:36Z" }
 | モデルの手順 | モデルから作った、動作と状態の並び。コードとの比較に使う | `spec/traces/` |
 | 操作 | 判断の結果として行うこと。clone、タスクの開始、PR の作成、コメントなど | `JobAction` |
 | 通知 | オーナーの操作が必要になったことを Slack で知らせるもの。[ADR 0021](adr/0021-slack-bot.md) で扱いを決めた | `Report` の `notice`、`notifyOwner` |
+| 会話 | オーナーとボットが Slack の 1 つのスレッドでするやりとり。[ADR 0022](adr/0022-slack-conversation.md) で扱いを決めた | `Conversation` |
 | 知識 | 対象リポジトリの概念、関係、決定を書いた OKF の文書。[ADR 0019](adr/0019-repository-knowledge.md) で扱いを決めた | `knowledge.ts` |
 | 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分。タスクが動いている間は `github.com` への通信も止める | `Outbound` |
 
@@ -44,6 +45,8 @@ flowchart LR
   オーナー -- ラベルを付ける --> 依頼
   オーナー -- 許可する --> 承認
   オーナー -- 登録する --> 予定
+  オーナー -- 質問や相談をする --> 会話
+  会話 -- 読む --> 対象リポジトリ
   予定 -- 1 対 多 --> 依頼
   依頼 -- 1 対 多 --> 実行
   進行役 -- 進める --> 実行
