@@ -1,18 +1,5 @@
-# このファイルを .dev.vars という名前でコピーし、自分の値を書く。.dev.vars はコミットしない
-
-# AI Gateway がある Cloudflare アカウントの ID
-AI_GATEWAY_ACCOUNT_ID=""
-# 対象リポジトリ。「所有者/リポジトリ」の形で、空白で区切る
-GITHUB_REPOSITORIES=""
-# GitHub App のクライアント ID
-GITHUB_APP_CLIENT_ID=""
-# オーナーの GitHub ユーザー ID。https://api.github.com/users/<ユーザー名> の id を書く
-GITHUB_OWNER_ID=""
-# レビューを受け付けるボットの ID。空白で区切る。受け付けないときは 0 にする
-# 次の値は coderabbitai[bot] と chatgpt-codex-connector[bot]
-GITHUB_REVIEWER_BOT_IDS="136622811 199175422"
-
-# シークレット。作り方は docs/setup.md を参照する。値を用意したら行頭の # を外す
+# ローカルで使うシークレット。このファイルを .dev.vars という名前でコピーし、
+# 値を書いて行頭の # を外す。.dev.vars はコミットしない。作り方は docs/setup.md を参照する
 #AI_GATEWAY_TOKEN=""
 #API_TOKEN=""
 #GITHUB_APP_PRIVATE_KEY=""
