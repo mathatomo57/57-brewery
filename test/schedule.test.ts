@@ -125,8 +125,12 @@ async function run(issue: number, changes: Partial<StoredSchedule> = {}): Promis
 	return due;
 }
 
-const register = (issue: number, body = form("毎日")) =>
-	scheduleFor(issue).register({ repository, issue, title: "文書を直す", body });
+// Also waits for the comment, which is sent after the call ends.
+async function register(issue: number, body = form("毎日")): Promise<void> {
+	const count = commentsOn(issue).length;
+	await scheduleFor(issue).register({ repository, issue, title: "文書を直す", body });
+	await vi.waitFor(() => expect(commentsOn(issue)).toHaveLength(count + 1));
+}
 
 beforeEach(() => {
 	sent.length = 0;
@@ -232,6 +236,7 @@ describe("Schedule", () => {
 		expect(created()).toHaveLength(1);
 		const schedule = await stored(6);
 		expect(schedule?.creating).toBeUndefined();
+		expect(commentsOn(6).at(-1)).toBe(scheduleComments.uncertain(schedule?.nextRun ?? 0));
 		expect(schedule?.nextRun).toBeGreaterThan(Date.now());
 	});
 });

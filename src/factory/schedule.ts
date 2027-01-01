@@ -101,6 +101,8 @@ export const scheduleComments = {
 		"予定を登録できませんでした。Issueフォームと同じ形で、頻度、時刻、頼みたいことを書いてください。直したら、`57-brewer:schedule` ラベルを外して付け直してください。",
 	skipped: (issue: number, time: number) =>
 		`前回の #${issue} が開いているため、今回は作業を始めませんでした。#${issue} を閉じると、次の回から再開します。次は${describeTime(time)}(日本時間)です。`,
+	uncertain: (time: number) =>
+		`GitHubとの通信が途中で切れたため、今回の作業を始められませんでした。作業の始まっていないIssueが残っていたら、閉じてください。次は${describeTime(time)}(日本時間)です。`,
 	failed: (time: number) =>
 		`途中で失敗したため、今回の作業を始められませんでした。次は${describeTime(time)}(日本時間)です。`,
 };
@@ -109,12 +111,13 @@ export const scheduleComments = {
 // is the next time to start work.
 export class Schedule extends DurableObject<Env> {
 	// Called when the owner adds the label. Adding it again replaces the schedule.
+	// GitHub waits for this, so it does not wait for the comment.
 	async register({ repository, issue, title, body }: ScheduleIssue): Promise<void> {
 		const parsed = parseSchedule(body);
 
 		if (!parsed) {
 			await this.cancel();
-			await this.comment({ repository, issue }, scheduleComments.invalid);
+			this.ctx.waitUntil(this.comment({ repository, issue }, scheduleComments.invalid));
 			return;
 		}
 
@@ -126,7 +129,7 @@ export class Schedule extends DurableObject<Env> {
 			lastIssue: this.read()?.lastIssue,
 		});
 		await this.ctx.storage.setAlarm(time);
-		await this.comment({ repository, issue }, scheduleComments.registered(time));
+		this.ctx.waitUntil(this.comment({ repository, issue }, scheduleComments.registered(time)));
 	}
 
 	async cancel(): Promise<void> {
@@ -167,7 +170,9 @@ export class Schedule extends DurableObject<Env> {
 				return;
 			}
 
-			await this.comment(request, scheduleComments.failed(time));
+			const { creating, created } = this.read() ?? {};
+			const isUncertain = creating && created === undefined;
+			await this.comment(request, scheduleComments[isUncertain ? "uncertain" : "failed"](time));
 		}
 
 		this.update({ nextRun: time, attempts: 0, creating: undefined, created: undefined });
