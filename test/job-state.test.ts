@@ -379,11 +379,12 @@ describe("a review", () => {
 		expect(state.job).toMatchObject({ kind: "review-check", phase: "queued", waitingReviews: [] });
 	});
 
-	it("gets only a comment over the limit", () => {
+	it("gets only one comment over the limit", () => {
 		const job = { ...jobIn("done"), reviews: 2 };
 		const { state, actions } = decide(stateIn("done", { job }), reviewSubmitted(3), now);
 		expect(state.job?.phase).toBe("done");
 		expect(actions).toEqual([{ type: "comment", text: comments.reviewLimit(url) }]);
+		expect(decide(state, reviewSubmitted(4), now).actions).toEqual([]);
 	});
 
 	it("is ignored on another branch", () => {

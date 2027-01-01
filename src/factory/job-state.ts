@@ -156,8 +156,10 @@ function requestReview(
 
 	if (reviews >= maxReviews) {
 		return {
-			state: { ...state, job: seen },
-			actions: [{ type: "comment", text: comments.reviewLimit(job.prUrl ?? "") }],
+			state: { ...state, job: { ...seen, reviewLimitReported: true } },
+			actions: job.reviewLimitReported
+				? []
+				: [{ type: "comment", text: comments.reviewLimit(job.prUrl ?? "") }],
 		};
 	}
 

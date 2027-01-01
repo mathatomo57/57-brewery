@@ -119,6 +119,8 @@ describe("parseJudgment", () => {
 	});
 
 	it("has a schema that allows only the known verdicts", () => {
+		// Claude Code does not start with a draft that it does not know.
+		expect(judgmentSchema).not.toContain("$schema");
 		expect(JSON.parse(judgmentSchema)).toMatchObject({
 			type: "object",
 			properties: {

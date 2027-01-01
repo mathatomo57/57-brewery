@@ -6,7 +6,8 @@ const pageSize = 100;
 const Review = z.object({ state: z.string(), body: z.string().nullable() });
 const ReviewComment = z.object({
 	path: z.string(),
-	// Missing when the comment is about the whole file or an older commit
+	// The documentation lists both, but real responses leave them out. The diff
+	// ends at the commented line, so they are not required.
 	line: z.number().nullish(),
 	original_line: z.number().nullish(),
 	diff_hunk: z.string(),

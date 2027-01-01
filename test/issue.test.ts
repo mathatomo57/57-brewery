@@ -167,11 +167,11 @@ beforeEach(() => {
 			throw new Error(`Unexpected request to ${url.hostname}`);
 		}
 
-		if (url.pathname.endsWith("/pulls/7/reviews/1")) {
+		if (/\/pulls\/7\/reviews\/[13]$/.test(url.pathname)) {
 			return Response.json({ state: "COMMENTED", body: "まとめ" });
 		}
 
-		if (url.pathname.endsWith("/pulls/7/reviews/1/comments")) {
+		if (/\/pulls\/7\/reviews\/[13]\/comments$/.test(url.pathname)) {
 			return Response.json([
 				{ path: "README", line: 1, diff_hunk: "@@", body: "正しい指摘" },
 				{ path: "README", line: 1, diff_hunk: "@@", body: "間違った指摘" },
@@ -910,6 +910,13 @@ describe("fixing a failed check", { tags: ["container"] }, () => {
 	}, 60_000);
 });
 
+const waitForTask = (issue: number, job: object) =>
+	vi.waitFor(
+		async () =>
+			expect(await stored<IssueJob>(issue, jobKey)).toMatchObject({ phase: "working", ...job }),
+		{ timeout: 30_000, interval: 200 },
+	);
+
 const startReview = (issue: number, id: number) =>
 	runInDurableObject(sandboxFor(issue), (instance) =>
 		instance.startReview({ id, pull: 7 }, "test"),
@@ -949,6 +956,22 @@ describe("fixing a review", { tags: ["container"] }, () => {
 		// The file that the check made is not published.
 		expect(blobContents.map((content) => atob(content))).toEqual(["fixed\n"]);
 		expect(pullRequests()).toHaveLength(0);
+	}, 90_000);
+
+	it("continues by itself with what arrived during the work", async () => {
+		await seedJob(31, jobFor(31, { branch: "test", lastCommit: fixCommit }));
+		await startReview(31, 1);
+		await waitForTask(31, { kind: "review-check", review: { id: 1 } });
+		expect(await startReview(31, 3)).toBe("recorded");
+		expect(await startFix(31, 1, fixCommit)).toBe("recorded");
+
+		// The failed checks come first, then the other review.
+		await finishTask(31, "true", false, [], { points: [] });
+		await waitForTask(31, { kind: "fix" });
+		await finishTask(31, "true");
+		await waitForTask(31, { kind: "review-check", review: { id: 3 } });
+		await finishTask(31, "true", false, [], { points: [] });
+		await waitForPhase(31, "done");
 	}, 90_000);
 
 	it("says nothing about a reply of a bot", async () => {

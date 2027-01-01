@@ -50,6 +50,8 @@ type IssueJobBase = IssueRequest & {
 	waitingReviews?: Array<ReviewReference>;
 	// GitHub can send the same review again.
 	seenReviews?: Array<number>;
+	// Bots review every push, so the limit is reported only once.
+	reviewLimitReported?: boolean;
 };
 
 // The commit on which the points of a review were checked
