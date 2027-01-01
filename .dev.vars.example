@@ -1,0 +1,6 @@
+# ローカルで使うシークレット。このファイルを .dev.vars という名前でコピーし、
+# 値を書いて行頭の # を外す。.dev.vars はコミットしない。作り方は docs/setup.md を参照する
+#AI_GATEWAY_TOKEN=""
+#API_TOKEN=""
+#GITHUB_APP_PRIVATE_KEY=""
+#GITHUB_WEBHOOK_SECRET=""

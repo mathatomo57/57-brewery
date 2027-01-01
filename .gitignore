@@ -4,6 +4,7 @@ dist/
 .wrangler/
 .dev.vars*
 !.dev.vars.example
+settings.env
 .env*
 !.env.example
 *.log

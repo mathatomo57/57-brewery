@@ -23,6 +23,7 @@ export default defineConfig({
 			miniflare: {
 				bindings: {
 					API_TOKEN: "test-api-token",
+					AI_GATEWAY_ACCOUNT_ID: "test-account",
 					AI_GATEWAY_TOKEN: "test-gateway-token",
 					GITHUB_REPOSITORIES: "test-owner/test-repo test-owner/second-repo",
 					GITHUB_APP_CLIENT_ID: "test-client-id",

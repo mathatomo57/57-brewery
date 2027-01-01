@@ -1,5 +1,6 @@
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
 import * as entrypoint from "./src/entry/index.ts" with { type: "cf-worker" };
+import { setting } from "./settings.js";
 
 const agentSandbox = defineContainer({
   name: "sandbox-coding-agent-agentsandbox",
@@ -11,7 +12,7 @@ const agentSandbox = defineContainer({
   },
 });
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   worker: {
     name: "sandbox-coding-agent",
     entrypoint,
@@ -22,22 +23,21 @@ export default defineConfig({
       enabled: true,
     },
     env: {
-      AI_GATEWAY_ACCOUNT_ID: bindings.text("abce629e2140f3f4696c947cda07647e"),
+      AI_GATEWAY_ACCOUNT_ID: bindings.text(setting("AI_GATEWAY_ACCOUNT_ID", mode)),
       AI_GATEWAY_ID: bindings.text("default"),
       MODEL: bindings.text("claude-sonnet-5"),
       AI_GATEWAY_TOKEN: bindings.secret(),
       // Callers send this value as `Authorization: Bearer <API_TOKEN>`
       API_TOKEN: bindings.secret(),
       // The only repositories that the GitHub App is used for, separated by spaces
-      GITHUB_REPOSITORIES: bindings.text("mathatomo57/57-brewery mathatomo57/mathatomo57-web"),
-      GITHUB_APP_CLIENT_ID: bindings.text("Iv23li8RkZvZ9HocB1kf"),
+      GITHUB_REPOSITORIES: bindings.text(setting("GITHUB_REPOSITORIES", mode)),
+      GITHUB_APP_CLIENT_ID: bindings.text(setting("GITHUB_APP_CLIENT_ID", mode)),
       // PKCS#8 in DER format, encoded with Base64
       GITHUB_APP_PRIVATE_KEY: bindings.secret(),
       // Only labels and reviews from this GitHub user start work
-      GITHUB_OWNER_ID: bindings.text("118036554"),
-      // The bots whose reviews also start work, separated by spaces:
-      // coderabbitai[bot] and chatgpt-codex-connector[bot]
-      GITHUB_REVIEWER_BOT_IDS: bindings.text("136622811 199175422"),
+      GITHUB_OWNER_ID: bindings.text(setting("GITHUB_OWNER_ID", mode)),
+      // The bots whose reviews also start work, separated by spaces
+      GITHUB_REVIEWER_BOT_IDS: bindings.text(setting("GITHUB_REVIEWER_BOT_IDS", mode)),
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
     },
     exports: {
@@ -48,4 +48,4 @@ export default defineConfig({
     },
   },
   containers: [agentSandbox],
-});
+}));
