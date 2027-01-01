@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:56:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
 ---
 
 # 用語集
@@ -32,6 +32,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:56:15Z" }
 | モデル | 実行の進み方を Quint で書いたもの。起こり得る順番をすべて検査できる | `spec/issue-job.qnt` |
 | モデルの手順 | モデルから作った、動作と状態の並び。コードとの比較に使う | `spec/traces/` |
 | 操作 | 判断の結果として行うこと。clone、タスクの開始、PR の作成、コメントなど | `JobAction` |
+| 知識 | 対象リポジトリの概念、関係、決定を書いた OKF の文書。[ADR 0019](adr/0019-repository-knowledge.md) で扱いを決めた | `knowledge.ts` |
 | 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分。タスクが動いている間は `github.com` への通信も止める | `Outbound` |
 
 ## 関係
@@ -48,6 +49,8 @@ flowchart LR
   タスク -- 作る --> 変更
   変更 -- 必要なら待つ --> 承認
   変更 -- 1 対 0 か 1 --> PR
+  タスク -- 読んで更新する --> 知識
+  対象リポジトリ -- 持つ --> 知識
 ```
 
 ## 実行の状態

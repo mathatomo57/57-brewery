@@ -3,6 +3,7 @@ import type { ChangedFile } from "../sandbox/changes";
 import { addCommit, addLabel, createPullRequest } from "../github/github";
 import { createInstallationToken } from "../github/github-app";
 import { findRepository } from "../github/repositories";
+import { knowledgePaths } from "./knowledge";
 import type { Permissions } from "../github/github-app";
 
 // Recorded right after the clone, before Claude Code can change the repository.
@@ -112,6 +113,11 @@ export async function openPullRequest(
 		validation.paths.length > 0
 			? `\n\n依存関係のファイルを変更しています。\n\n${quote(validation.paths.join("\n"))}`
 			: "";
+	const knowledge = knowledgePaths(files);
+	const knowledgeNote =
+		knowledge.length > 0
+			? `\n\n\`docs/\` の文書を変更しています。次の作業から Claude Code が参考にするため、マージの前に内容を確認してください。\n\n${quote(knowledge.join("\n"))}`
+			: "";
 	const token = await createToken(env, checkout.repository, {
 		contents: "write",
 		pull_requests: "write",
@@ -123,7 +129,7 @@ export async function openPullRequest(
 		baseCommit: checkout.commit,
 		branch: options.branch,
 		title: options.title,
-		body: `${options.body}${note}`,
+		body: `${options.body}${note}${knowledgeNote}`,
 		files,
 	});
 

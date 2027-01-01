@@ -58,6 +58,22 @@ describe("openPullRequest", () => {
 		expect(pullRequest?.body).toContain("web/package.json");
 	});
 
+	it("names the changed documents in docs/, and nothing else", async () => {
+		const files = ["docs/approval.md", "docs/image.png", "src/docs/a.md"].map((path) => ({ ...readme, path }));
+		await openPullRequest(env, { checkout, files }, options);
+		const body = requests.find(({ call }) => call.endsWith("/pulls"))?.body;
+		expect(body).toContain("マージの前に内容を確認してください");
+		expect(body).toContain("docs/approval.md");
+		expect(body).not.toContain("docs/image.png");
+		expect(body).not.toContain("src/docs/a.md");
+	});
+
+	it("says nothing about documents when none changes", async () => {
+		await openPullRequest(env, { checkout, files: [{ ...readme, path: "src/a.ts" }] }, options);
+		const body = requests.find(({ call }) => call.endsWith("/pulls"))?.body;
+		expect(body).not.toContain("の文書を変更しています");
+	});
+
 	it("opens a pull request without approval when no dependency changes", async () => {
 		const result = await openPullRequest(env, { checkout, files: [readme] }, options);
 		expect(result.state).toBe("opened");

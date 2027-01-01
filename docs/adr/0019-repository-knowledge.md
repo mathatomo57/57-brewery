@@ -3,9 +3,10 @@ type: Architecture Decision
 title: "0019 対象リポジトリの知識をそのリポジトリに残す"
 description: 対象リポジトリの概念、関係、決定を OKF の文書として残し、Claude Code が作業の前に読み、変更と同じ PR で更新する。
 tags: [architecture, domain, security]
-status: draft
-x-ai-factory-implementation: planned
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:13:19Z" }
+status: stable
+x-ai-factory-decided: "2027-01-01"
+x-ai-factory-implementation: done
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
 sources:
   - id: okf-spec
     resource: https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
@@ -42,7 +43,7 @@ sources:
 ### 書くとき
 
 - 知識を更新するのは、Issue の作業だけにする。変更によって概念、関係、決定が変わったときに、同じ PR で更新する
-- 検査の修正、レビューへの対応、衝突の修正では、知識の内容を新しく書き加えない。ログやボットのレビューに紛れた指示が知識に残ると、次の実行がそれを信じてしまうため
+- 検査の修正、レビューへの対応、衝突の修正では、知識を新しく書き加えない。その作業に必要なときだけ文書を直す。ログやボットのレビューに紛れた指示が知識に残ると、次の実行がそれを信じてしまうため
 - PR の本文に、変わった知識のファイルを一覧で載せる。オーナーはマージの前に内容を確認する
 - Claude Code は `generated` を書き、`verified` は書かない。人が確認した文書を Claude Code が書き換えると、もう一度人が確認するまで未確認の扱いに戻る。[^okf-spec]
 
