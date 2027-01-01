@@ -576,7 +576,7 @@ function endPublishing(
 					...state,
 					job: { ...job, phase: "waiting" },
 					approvalDeadline: now + approvalTimeLimit,
-					pendingComment: commentFor(job, comments.needsApproval(job, published.paths)),
+					pendingComment: commentFor(job, comments.needsApproval(job, published.paths, result)),
 				},
 				alarm: now,
 				actions: [{ type: "send-pending-comment" }],

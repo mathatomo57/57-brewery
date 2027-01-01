@@ -290,6 +290,18 @@ describe("ending a job", () => {
 		expect(decision.alarm).toBe(now);
 	});
 
+	it("adds the summary of the task to the approval request", () => {
+		const job = jobIn("publishing", { result: "Done" });
+		const decision = decide(
+			stateIn("publishing", { job, hasSavedChanges: true }),
+			needsApproval,
+			now,
+		);
+		expect(decision.state.pendingComment).toEqual(
+			onPull(comments.needsApproval(jobIn("waiting"), ["package.json"], "Done")),
+		);
+	});
+
 	it("does not wait when the approval arrived in the meantime", () => {
 		const decision = decide(stateIn("publishing", { approved: true }), needsApproval, now);
 		expect(decision.state.job?.phase).toBe("approved");

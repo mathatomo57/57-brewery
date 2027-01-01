@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { buildFixPrompt } from "../src/factory/issue-job";
+import { buildFixPrompt, comments } from "../src/factory/issue-job";
 
 const request = {
 	repository: "test-owner/test-repo",
@@ -27,5 +27,21 @@ describe("buildFixPrompt", () => {
 		expect(prompt).toContain("end of lint");
 		expect(prompt).toContain("end of tests");
 		expect(prompt).not.toContain("start of lint");
+	});
+});
+
+describe("comments.needsApproval", () => {
+	const job = { kind: "create" as const, issue: 1 };
+	const paths = ["package.json"];
+
+	it("stays the same as before when the summary is empty", () => {
+		expect(comments.needsApproval(job, paths)).toBe(comments.needsApproval(job, paths, ""));
+		expect(comments.needsApproval(job, paths)).not.toContain("Done");
+	});
+
+	it("adds the summary, quoted, when it is not empty", () => {
+		const text = comments.needsApproval(job, paths, "Done");
+		expect(text).toContain("Done");
+		expect(text).toContain("```text\nDone\n```");
 	});
 });
