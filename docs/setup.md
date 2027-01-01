@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:45:28Z" }
 ---
 
 # 画面で行う設定
@@ -24,7 +24,7 @@ Cloudflare と GitHub の画面で行った設定は、コードに残りませ�
 - ゲートウェイの ID は `default`。変えるときは [`cloudflare.config.ts`](../cloudflare.config.ts) の `AI_GATEWAY_ID` も変える
 - アカウント ID は `settings.env` の `AI_GATEWAY_ACCOUNT_ID` に書く
 - 認証を有効にする。Worker はリクエストに `AI_GATEWAY_TOKEN` を付ける（[`src/sandbox/outbound.ts`](../src/sandbox/outbound.ts) を参照）
-- 費用の上限は 1 日 10 ドル。期間は 86,400 秒、方式は fixed にする
+- 費用の上限は 1 日 20 ドル。期間は 86,400 秒、方式は fixed にする
 - ログの収集を有効にする
 
 ## GitHub App
@@ -90,22 +90,4 @@ Docker が必要。
 2. `npm run deploy` を実行する。シークレットの値は要らない
 3. 署名のない Webhook と、トークンのない API へのリクエストに 401 が返ることを確認する
 
-## リリース
-
-番号の決め方は [ADR 0018](adr/0018-versioning.md) にある。
-
-1. マージする前に、PR に `enhancement`（機能追加）か `bug`（バグ修正）のラベルを付ける。リリースノートの分類に使う
-2. PR をマージし、デプロイする
-3. GitHub の Releases で、デプロイしたコミットに `0.1.0` の形のタグを付ける。`v` は付けない。「Generate release notes」で説明を作る
-
-数字で始まるタグはルールセットで変更と削除を禁止している。付け間違えたら、次の番号でリリースし直す。
-
-## 依存関係の更新
-
-[`.github/dependabot.yml`](../.github/dependabot.yml) の設定で、Dependabot が週に 1 回、種類ごとに 1 つの PR にまとめる。次のものは対象外なので、人が更新する。
-
-- `vite`、`vite-plus`、`vitest`: `package.json` の `overrides` と同時に変える必要がある
-- Node.js のメジャーバージョン: [`Dockerfile`](../Dockerfile) と、検査の `.github/workflows/check.yml` をそろえる
-- Claude Code: [`Dockerfile`](../Dockerfile) の中でインストールしている
-
-Bun のパッケージでは、脆弱性を直す PR は自動で作られない。
+バージョンの付け方は [リリースと依存関係の更新](release.md) にある。

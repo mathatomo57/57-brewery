@@ -4,7 +4,7 @@ title: 文書の書き方
 description: ADR や用語を OKF v0.3 の形式で追加、変更、廃止する手順。
 tags: [documentation]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:45:28Z" }
 sources:
   - id: okf-spec
     resource: https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md
@@ -62,5 +62,7 @@ generated: { by: "human:mathatomo57", at: "2026-12-30T00:00:00Z" }
 status: deprecated
 superseded_by: 0008-new-decision.md
 ```
+
+ADR に書く内容ではなかったときは、`docs/` の別の文書に移します。元のファイルは消さずに本文を移動先へのリンクだけにし、`superseded_by` に移動先を書きます。`docs/adr/index.md` では「ほかの文書に移した ADR」に置きます。
 
 [^okf-spec]: Open Knowledge Format v0.3
