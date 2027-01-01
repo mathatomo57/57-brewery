@@ -217,8 +217,12 @@ export const comments = {
 	noChanges: (result: string, denied?: Array<DeniedOperation>) =>
 		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint("create")}`,
 	// Only a label on the issue counts, also when this is on the pull request.
-	needsApproval: ({ kind, issue }: Pick<IssueJob, "kind" | "issue">, paths: Array<string>) =>
-		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ、Issue #${issue} に \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。${kind === "create" ? "その場合は `57-brewer` ラベルも付け直してください。" : ""}`,
+	needsApproval: (
+		{ kind, issue }: Pick<IssueJob, "kind" | "issue">,
+		paths: Array<string>,
+		result = "",
+	) =>
+		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}${result === "" ? "" : `\n\n${quote(result)}`}\n\n問題がなければ、Issue #${issue} に \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。${kind === "create" ? "その場合は `57-brewer` ラベルも付け直してください。" : ""}`,
 	changesLost: (kind: IssueJob["kind"]) =>
 		`保存した変更が見つからないため、GitHubに反映できませんでした。${retryHint(kind)}`,
 	approvalExpired: (kind: IssueJob["kind"]) =>
