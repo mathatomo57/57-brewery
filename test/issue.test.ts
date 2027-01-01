@@ -12,6 +12,7 @@ import {
 	savedChangesKey,
 	taskDeadlineKey,
 } from "../src/sandbox/sandbox";
+import type { EventResult } from "../src/sandbox/sandbox";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";
@@ -103,6 +104,7 @@ async function finishTask(
 	script: string,
 	isError = false,
 	permissionDenials: Array<{ tool_name: string }> = [],
+	output?: object,
 ): Promise<void> {
 	const result = JSON.stringify({
 		type: "result",
@@ -110,6 +112,7 @@ async function finishTask(
 		is_error: isError,
 		result: "Done @someone",
 		permission_denials: permissionDenials,
+		structured_output: output,
 	});
 	await runInDurableObject(sandboxFor(issue), async (_instance, state) => {
 		const process = await state.container?.exec([
@@ -162,6 +165,27 @@ beforeEach(() => {
 
 		if (url.hostname !== "api.github.com") {
 			throw new Error(`Unexpected request to ${url.hostname}`);
+		}
+
+		if (url.pathname.endsWith("/pulls/7/reviews/1")) {
+			return Response.json({ state: "COMMENTED", body: "まとめ" });
+		}
+
+		if (url.pathname.endsWith("/pulls/7/reviews/1/comments")) {
+			return Response.json([
+				{ path: "README", line: 1, diff_hunk: "@@", body: "正しい指摘" },
+				{ path: "README", line: 1, diff_hunk: "@@", body: "間違った指摘" },
+			]);
+		}
+
+		if (url.pathname.endsWith("/pulls/7/reviews/2")) {
+			return Response.json({ state: "COMMENTED", body: "" });
+		}
+
+		if (url.pathname.endsWith("/pulls/7/reviews/2/comments")) {
+			return Response.json([
+				{ path: "README", line: 1, diff_hunk: "@@", body: "返信", in_reply_to_id: 1 },
+			]);
 		}
 
 		if (url.pathname.endsWith("/jobs")) {
@@ -364,14 +388,81 @@ describe("workflow_run webhook filter", () => {
 		expect((await stored<IssueJob>(931, jobKey))?.fixAttempts).toBe(0);
 	});
 
-	it("ignores a run for a job that has not finished", { tags: ["container"] }, async () => {
+	it("records a run for a job that has not finished", { tags: ["container"] }, async () => {
 		await seedJob(
 			932,
 			jobFor(932, { branch: "agent/issue-932-aaaaaaaa", lastCommit: fixCommit, phase: "working" }),
 		);
 		const response = await workflowRun({ headBranch: "agent/issue-932-aaaaaaaa", headSha: fixCommit });
 		expect(response.status).toBe(202);
-		expect(await response.text()).toBe("ignored");
+		expect(await response.text()).toBe("recorded");
+	});
+});
+
+type ReviewOptions = {
+	action?: string;
+	state?: string;
+	sender?: { id: number; type: string };
+	pullState?: string;
+	branch?: string;
+	headRepository?: { full_name: string } | null;
+	repository?: string;
+};
+
+async function submitReview(options: ReviewOptions = {}): Promise<Response> {
+	const repository = { full_name: options.repository ?? "test-owner/test-repo" };
+	const payload = JSON.stringify({
+		action: options.action ?? "submitted",
+		review: { id: 1, state: options.state ?? "changes_requested" },
+		pull_request: {
+			number: 7,
+			state: options.pullState ?? "open",
+			head: {
+				ref: options.branch ?? "agent/issue-940-abcdef12",
+				repo: options.headRepository === undefined ? repository : options.headRepository,
+			},
+		},
+		repository,
+		sender: options.sender ?? { id: 1001, type: "User" },
+	});
+	return deliver(payload, {
+		"x-github-event": "pull_request_review",
+		"x-github-delivery": crypto.randomUUID(),
+		"x-hub-signature-256": await sign(payload),
+	});
+}
+
+describe("pull_request_review webhook filter", () => {
+	it.each<[string, ReviewOptions]>([
+		["a comment from the owner", { state: "commented" }],
+		["an approval", { state: "approved" }],
+		["another person", { sender: { id: 1002, type: "User" } }],
+		["a person with the ID of a bot", { sender: { id: 2001, type: "User" } }],
+		["another bot", { sender: { id: 2003, type: "Bot" } }],
+		["an approval from a bot", { state: "approved", sender: { id: 2001, type: "Bot" } }],
+		["another action", { action: "dismissed" }],
+		["a closed pull request", { pullState: "closed" }],
+		["a pull request from a fork", { headRepository: { full_name: "someone/test-repo" } }],
+		["a pull request from a deleted fork", { headRepository: null }],
+		["a branch that is not an agent branch", { branch: "main" }],
+		["another repository", { repository: "test-owner/other" }],
+	])("ignores %s before reaching the sandbox", async (_description, options) => {
+		const response = await submitReview(options);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("Ignored");
+	});
+
+	it.each<[string, number, ReviewOptions]>([
+		["a request from the owner", 940, { state: "CHANGES_REQUESTED" }],
+		["a comment from a bot", 941, { state: "commented", sender: { id: 2001, type: "Bot" } }],
+		["a request from another bot", 942, { sender: { id: 2002, type: "Bot" } }],
+	])("records %s", { tags: ["container"] }, async (_description, issue, options) => {
+		const branch = `agent/issue-${issue}-abcdef12`;
+		await seedJob(issue, jobFor(issue, { branch, lastCommit: fixCommit, phase: "waiting" }));
+		const response = await submitReview({ ...options, branch });
+		expect(response.status).toBe(202);
+		expect(await response.text()).toBe("recorded");
+		expect((await stored<IssueJob>(issue, jobKey))?.waitingReviews).toEqual([{ id: 1, pull: 7 }]);
 	});
 });
 
@@ -720,7 +811,7 @@ async function moveToTestBranch(issue: number): Promise<void> {
 	});
 }
 
-function startFix(issue: number, runId: number, commit: string): Promise<"started" | "ignored"> {
+function startFix(issue: number, runId: number, commit: string): Promise<EventResult> {
 	return runInDurableObject(sandboxFor(issue), (instance) =>
 		instance.startFix({ runId, branch: "test", commit }),
 	);
@@ -817,4 +908,56 @@ describe("fixing a failed check", { tags: ["container"] }, () => {
 		expect(pullRequests()).toHaveLength(1);
 		expect((await stored<IssueJob>(8, jobKey))?.fixAttempts).toBe(1);
 	}, 60_000);
+});
+
+const startReview = (issue: number, id: number) =>
+	runInDurableObject(sandboxFor(issue), (instance) =>
+		instance.startReview({ id, pull: 7 }, "test"),
+	);
+
+
+describe("fixing a review", { tags: ["container"] }, () => {
+	it("checks the points in one container and fixes the right ones in another", async () => {
+		// The head of the branch is a commit that the factory did not make.
+		await seedJob(28, jobFor(28, { branch: "test", lastCommit: "a".repeat(40) }));
+		expect(await startReview(28, 1)).toBe("started");
+		await waitForPhase(28, "working");
+		expect(comments(28).at(-1)).toContain("正しいかを確かめています");
+
+		await finishTask(28, "echo checked >check.txt", false, [], {
+			points: [
+				{ source: 1, claim: "正しい指摘", verdict: "valid", reason: "README の 1 行目" },
+				{ source: 2, claim: "間違った指摘", verdict: "invalid", reason: "起きない" },
+			],
+		});
+		await vi.waitFor(
+			async () =>
+				expect(await stored<IssueJob>(28, jobKey)).toMatchObject({
+					kind: "review-fix",
+					phase: "working",
+				}),
+			{ timeout: 30_000, interval: 200 },
+		);
+		expect(comments(28).at(-1)).toContain("[正しい] 正しい指摘\n根拠: README の 1 行目");
+		expect(comments(28).at(-1)).toContain("[間違い] 間違った指摘");
+		expect(branchUpdates()).toHaveLength(0);
+
+		await finishTask(28, "echo fixed >fixed.txt");
+		await waitForPhase(28, "done");
+		await vi.waitFor(() => expect(comments(28).at(-1)).toContain("修正を追加しました"));
+		expect(branchUpdates()).toHaveLength(1);
+		// The file that the check made is not published.
+		expect(blobContents.map((content) => atob(content))).toEqual(["fixed\n"]);
+		expect(pullRequests()).toHaveLength(0);
+	}, 90_000);
+
+	it("says nothing about a reply of a bot", async () => {
+		await seedJob(29, jobFor(29, { branch: "test", lastCommit: fixCommit }));
+		expect(await startReview(29, 2)).toBe("started");
+		await vi.waitFor(async () =>
+			expect(await stored<IssueJob>(29, jobKey)).toMatchObject({ phase: "done", reviews: 0 }),
+		);
+		expect(comments(29)).toHaveLength(0);
+		expect(await isRunning(29)).toBe(false);
+	});
 });

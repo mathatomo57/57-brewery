@@ -38,7 +38,7 @@ sequenceDiagram
 
 Cloudflare のアカウント、GitHub App、Docker が必要です。Cloudflare と Claude の利用には料金がかかります。
 
-1. [`cloudflare.config.ts`](cloudflare.config.ts) の `AI_GATEWAY_ACCOUNT_ID`、`GITHUB_REPOSITORIES`、`GITHUB_APP_CLIENT_ID`、`GITHUB_OWNER_ID` を自分の値に変える
+1. [`cloudflare.config.ts`](cloudflare.config.ts) の `AI_GATEWAY_ACCOUNT_ID`、`GITHUB_REPOSITORIES`、`GITHUB_APP_CLIENT_ID`、`GITHUB_OWNER_ID` を自分の値に変える。`GITHUB_REVIEWER_BOT_IDS` には、レビューを受け付けるボットの ID を書く
 2. [`docs/setup.md`](docs/setup.md) に沿って、AI Gateway、GitHub App、シークレット、ラベルを用意する
 3. 同じ文書の手順でデプロイする
 

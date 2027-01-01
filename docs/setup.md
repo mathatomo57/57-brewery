@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T06:50:00Z" }
 ---
 
 # 画面で行う設定
@@ -34,7 +34,7 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 | Actions | Read-only | 失敗した検査のログの取得 |
 | Workflows | **付けない** | ファクトリーが自分の検査を変えられないようにするため（[ADR 0008](adr/0008-checks-outside-factory.md)） |
 
-- 受け取るイベントは Issues と Workflow run
+- 受け取るイベントは Issues、Workflow run、Pull request review
 - Webhook の URL は `https://<Worker のドメイン>/github/webhook`。Secret は `GITHUB_WEBHOOK_SECRET` と同じ値にする
 - 権限を増やしたときは、インストール先での承認も必要になる
 

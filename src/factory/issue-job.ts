@@ -2,7 +2,11 @@ import { z } from "zod";
 import { readFailedSteps } from "../github/checks";
 import type { FailedStep } from "../github/checks";
 import { callGitHub } from "../github/github-api";
+import { readReview } from "../github/reviews";
+import type { ReviewText } from "../github/reviews";
 import { createToken, quote } from "./publish";
+import { describePoints } from "./review";
+import type { ReviewPoint } from "./review";
 
 export type IssueRequest = {
 	// One of GITHUB_REPOSITORIES
@@ -16,6 +20,11 @@ export type IssueRequest = {
 
 // A limit on automatic fixes for the checks of one pull request
 export const maxFixAttempts = 2;
+
+// A limit on the reviews of one pull request, whoever wrote them
+export const maxReviews = 2;
+
+export type ReviewReference = { id: number; pull: number };
 
 // A kind of operation that the auto mode classifier denied, and how many
 // times. Work can continue after a denial, so this does not mean the task
@@ -34,11 +43,25 @@ type IssueJobBase = IssueRequest & {
 	// later check failure can be matched to it instead of a commit a person made
 	lastCommit?: string;
 	fixAttempts: number;
+	// Checks of `lastCommit` that failed during other work
+	failedCheck?: { runId: number; commit: string };
+	// How many reviews were accepted, including those that still wait
+	reviews?: number;
+	waitingReviews?: Array<ReviewReference>;
+	// GitHub can send the same review again.
+	seenReviews?: Array<number>;
 };
+
+// The commit on which the points of a review were checked
+type ReviewWork = { review: ReviewReference; reviewedCommit?: string };
 
 export type IssueJob =
 	| (IssueJobBase & { kind: "create" })
-	| (IssueJobBase & { kind: "fix"; failedRunId: number });
+	| (IssueJobBase & { kind: "fix"; failedRunId: number })
+	// Checks whether the points of a review are right. Nothing is published.
+	| (IssueJobBase & ReviewWork & { kind: "review-check"; commentCount?: number })
+	// Fixes the points that were right
+	| (IssueJobBase & ReviewWork & { kind: "review-fix"; points: Array<ReviewPoint> });
 
 export function buildPrompt({ title, body }: IssueRequest): string {
 	return `Resolve the following GitHub issue in the current repository.
@@ -104,7 +127,19 @@ export async function fetchFixPrompt(
 	return buildFixPrompt(job, steps, maxBytes);
 }
 
-const retryHint = "もう一度実行するには、`agent` ラベルを外してから付け直してください。";
+export async function fetchReview(
+	env: Env,
+	{ repository, review }: { repository: string; review: ReviewReference },
+): Promise<ReviewText> {
+	const token = await createToken(env, repository, { pull_requests: "read" });
+	return readReview(token, repository, review.pull, review.id);
+}
+
+function retryHint(kind: IssueJob["kind"]): string {
+	return kind === "review-check" || kind === "review-fix"
+		? "もう一度直すには、レビューを送り直してください。"
+		: "もう一度実行するには、`agent` ラベルを外してから付け直してください。";
+}
 
 // Reports operations that the auto mode classifier denied during the task,
 // so a person can notice them. A denial does not stop the task by itself, so
@@ -121,22 +156,34 @@ export function deniedOperationsNote(denied: Array<DeniedOperation> | undefined)
 export const comments = {
 	started: "作業を始めました。終わったら、このIssueにコメントします。",
 	fixStarted: "検査の失敗を直しています。終わったら、このIssueにコメントします。",
+	reviewStarted: "レビューの指摘が正しいかを確かめています。終わったら、このIssueにコメントします。",
+	reviewConfirmed: (points: Array<ReviewPoint>) =>
+		`レビューの指摘を確かめました。正しい指摘を直します。\n\n${describePoints(points)}`,
+	reviewRejected: (url: string, points: Array<ReviewPoint>) =>
+		`レビューの指摘を確かめましたが、直すものはありませんでした: ${url}\n\n${describePoints(points)}`,
+	reviewLimit: (url: string) =>
+		`レビューへの対応は${maxReviews}回までのため、新しいレビューには対応していません。PRを確認してください: ${url}`,
+	reviewUnchanged: (url: string, result: string, denied?: Array<DeniedOperation>) =>
+		`レビューの指摘を直そうとしましたが、ファイルの変更はありませんでした: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
 	opened: (url: string) => `PRを作成しました: ${url}`,
 	fixCommitted: (url: string, result: string, denied?: Array<DeniedOperation>) =>
 		`修正を追加しました: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
 	couldNotFix: (url: string, result?: string, denied?: Array<DeniedOperation>) =>
 		`検査の失敗を自動では直せませんでした。PRを確認してください: ${url}${result === undefined ? "" : `\n\n${quote(result)}`}${deniedOperationsNote(denied)}`,
 	branchMoved: (url: string) =>
-		`PRに新しいコミットがあるため、自動修正をやめました: ${url}`,
+		`PRに新しいコミットがあるため、修正をやめました: ${url}`,
 	noChanges: (result: string, denied?: Array<DeniedOperation>) =>
-		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint}`,
+		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint("create")}`,
 	needsApproval: (paths: Array<string>) =>
 		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
-	changesLost: `保存した変更が見つからないため、PRを作成できませんでした。${retryHint}`,
-	approvalExpired: `承認を7日待ちましたが付かなかったため、保存していた変更を削除しました。${retryHint}`,
-	interrupted: `処理が途中で中断しました。PRの状態を確認してください。${retryHint}`,
-	failed: (reason: string, denied?: Array<DeniedOperation>) =>
-		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint}`,
+	changesLost: (kind: IssueJob["kind"]) =>
+		`保存した変更が見つからないため、GitHubに反映できませんでした。${retryHint(kind)}`,
+	approvalExpired: (kind: IssueJob["kind"]) =>
+		`承認を7日待ちましたが付かなかったため、保存していた変更を削除しました。${retryHint(kind)}`,
+	interrupted: (kind: IssueJob["kind"]) =>
+		`処理が途中で中断しました。PRの状態を確認してください。${retryHint(kind)}`,
+	failed: (kind: IssueJob["kind"], reason: string, denied?: Array<DeniedOperation>) =>
+		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint(kind)}`,
 };
 
 export async function commentOnIssue(

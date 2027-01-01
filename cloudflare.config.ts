@@ -33,8 +33,11 @@ export default defineConfig({
       GITHUB_APP_CLIENT_ID: bindings.text("Iv23li8RkZvZ9HocB1kf"),
       // PKCS#8 in DER format, encoded with Base64
       GITHUB_APP_PRIVATE_KEY: bindings.secret(),
-      // Only labels from this GitHub user start work
+      // Only labels and reviews from this GitHub user start work
       GITHUB_OWNER_ID: bindings.text("118036554"),
+      // The bots whose reviews also start work, separated by spaces:
+      // coderabbitai[bot] and chatgpt-codex-connector[bot]
+      GITHUB_REVIEWER_BOT_IDS: bindings.text("136622811 199175422"),
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
     },
     exports: {
