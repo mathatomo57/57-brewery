@@ -392,25 +392,28 @@ describe("webhook for schedules", { tags: ["container"] }, () => {
 		expect(await storedSchedule(921)).toBeUndefined();
 	});
 
-	it("accepts labels from the owner on an issue that a schedule created", async () => {
+	it.each([
+		["a schedule", 922, { scheduled: true }],
+		["a proposal", 923, { proposed: true }],
+	])("accepts labels from the owner on an issue that %s created", async (_source, issue, origin) => {
 		const author = { id: 9999 };
-		const job = jobFor(922, { branch: "agent/issue-922-abcdef12", lastCommit: fixCommit });
-		await seedJob(922, { ...job, scheduled: true });
-		await label(922, { label: "allow-deps", author, sender: { id: 1002, type: "User" } });
-		expect(await stored(922, approvalKey)).toBeUndefined();
-		await label(922, { label: "allow-deps", author });
-		expect(await stored(922, approvalKey)).toBe(true);
+		const job = jobFor(issue, { branch: `agent/issue-${issue}-abcdef12`, lastCommit: fixCommit });
+		await seedJob(issue, { ...job, ...origin });
+		await label(issue, { label: "allow-deps", author, sender: { id: 1002, type: "User" } });
+		expect(await stored(issue, approvalKey)).toBeUndefined();
+		await label(issue, { label: "allow-deps", author });
+		expect(await stored(issue, approvalKey)).toBe(true);
 
 		// The text of the event is different, because anyone could have edited it.
 		const startIssue = vi.spyOn(AgentSandbox.prototype, "startIssue").mockResolvedValue("started");
-		await label(922, { author, delivery: "again" });
+		await label(issue, { author, delivery: "again" });
 		expect(startIssue).toHaveBeenCalledExactlyOnceWith({
 			repository: "test-owner/test-repo",
-			issue: 922,
+			issue,
 			title: "タイトル",
 			body: "本文",
 			delivery: "again",
-			scheduled: true,
+			...origin,
 		});
 	});
 });

@@ -43,7 +43,8 @@ export default defineConfig(({ mode }) => ({
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
       // Without a channel, Slack is not used, and its two secrets are not needed.
       SLACK_CHANNEL_ID: bindings.text(slackChannel),
-      // The Slack user that the notices mention, and the only one that gets answers
+      // The Slack user that the notices mention, and the only one that gets answers and
+      // can use the buttons
       SLACK_OWNER_ID: bindings.text(optionalSetting("SLACK_OWNER_ID")),
       ...(slackChannel && {
         SLACK_BOT_TOKEN: bindings.secret(),
@@ -57,6 +58,7 @@ export default defineConfig(({ mode }) => ({
       }),
       Schedule: exports.durableObject({ storage: "sqlite" }),
       Conversation: exports.durableObject({ storage: "sqlite" }),
+      Proposal: exports.durableObject({ storage: "sqlite" }),
     },
   },
   containers: [agentSandbox],

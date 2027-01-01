@@ -1,12 +1,10 @@
 import { z } from "zod";
 import { findFactoryBranches, mainBranch } from "../factory/merge";
 import { sandboxName } from "../factory/issue-job";
-import { factoryLabel } from "../factory/publish";
+import { approvalLabel, factoryLabel, scheduleLabel } from "../factory/publish";
 import { findRepository } from "../github/repositories";
 
 const startLabel = factoryLabel;
-const approvalLabel = "allow-deps";
-const scheduleLabel = "57-brewer:schedule";
 const maxPayloadBytes = 1024 * 1024;
 const checkWorkflowPath = ".github/workflows/check.yml";
 const headBranch = /^agent\/issue-(\d+)-[0-9a-f]{8}$/;
@@ -295,8 +293,8 @@ export async function handleWebhook(
 	}
 
 	// The text of the issue becomes the prompt, so the owner must also have
-	// written it. For an issue that a schedule created, the text comes from the
-	// schedule instead.
+	// written it. For an issue from a schedule or a proposal, the text comes from
+	// what the owner accepted instead.
 	const sandbox = ctx.exports.AgentSandbox.getByName(name);
 	const content = { repository, issue: issue.number, title: issue.title, body: issue.body ?? "" };
 	const isOwnIssue = String(issue.user?.id) === env.GITHUB_OWNER_ID;
@@ -310,7 +308,7 @@ export async function handleWebhook(
 		return new Response("Ignored");
 	}
 
-	const work = isOwnIssue ? content : await sandbox.readScheduledRequest();
+	const work = isOwnIssue ? content : await sandbox.readStoredRequest();
 
 	if (!work) {
 		return new Response("Ignored");

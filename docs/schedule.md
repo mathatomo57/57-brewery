@@ -4,7 +4,7 @@ title: 定期的に作業を頼む
 description: 予定の登録、変更、停止の手順と、決まった日時に起きること。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 ---
 
 # 定期的に作業を頼む
@@ -18,11 +18,13 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 - 時刻は日本時間
 - 頻度は毎日、毎週の曜日、毎月の日付から選ぶ。フォームにない `毎月15日` や `9:30` は、送ったあとに本文を直して登録し直すと使える。日付は 28 日まで
 
+Slack で「毎週月曜の 9 時に文書を直して」のように頼み、ボットが見せた案のボタンを押しても登録できます。
+
 ほかのリポジトリで使うときは、[`.github/ISSUE_TEMPLATE/schedule.yml`](../.github/ISSUE_TEMPLATE/schedule.yml) をコピーし、`57-brewer:schedule` ラベルを作ります。
 
 ## 変更する、止める
 
-- 変更するときは Issue を編集し、`57-brewer:schedule` ラベルを外して付け直す
+- 変更するときは Issue を編集し、`57-brewer:schedule` ラベルを外して付け直す。Slack で登録した予定は Issue を閉じてから Slack で登録し直す
 - 止めるときは Issue を閉じるか、ラベルを外す。閉じた Issue を開き直しても、ラベルを付け直すまで再開しない
 
 ## 決まった日時に起きること

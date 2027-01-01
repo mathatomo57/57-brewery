@@ -21,6 +21,9 @@ export type IssueRequest = {
 	delivery: string;
 	// Whether a schedule created the issue. Its text then comes from the schedule.
 	scheduled?: boolean;
+	// Whether the owner accepted it in Slack. The bot then created the issue, so
+	// its text on GitHub is not used.
+	proposed?: boolean;
 };
 
 // Issue numbers repeat between repositories, so the name needs both. The API
@@ -199,7 +202,8 @@ export function deniedOperationsNote(denied: Array<DeniedOperation> | undefined)
 // What the factory reports on GitHub. With `notice`, the owner has to do
 // something, so it also goes to Slack. `notice` must not contain output of
 // Claude Code. `url` is what the notice is about, if not the place of the comment.
-export type Report = { text: string; notice?: string; url?: string };
+// With `askApproval`, the notice has a button for the approval.
+export type Report = { text: string; notice?: string; url?: string; askApproval?: boolean };
 
 export const comments = {
 	started: { text: "作業を始めました。終わったら、このIssueにコメントします。" },
@@ -269,6 +273,7 @@ export const comments = {
 	) => ({
 		text: `依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}${result === "" ? "" : `\n\n${quote(result)}`}\n\n問題がなければ、Issue #${issue} に \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。${kind === "create" ? "その場合は `57-brewer` ラベルも付け直してください。" : ""}`,
 		notice: "依存関係の変更に承認が必要です。",
+		askApproval: true,
 	}),
 	changesLost: (kind: IssueJob["kind"]) => ({
 		text: `保存した変更が見つからないため、GitHubに反映できませんでした。${retryHint(kind)}`,
@@ -329,21 +334,42 @@ export async function sendComment(
 	);
 }
 
+// What the button for the approval says about itself. `deadline` identifies the
+// changes that wait, so that an old button cannot approve later ones.
+export const ApprovalRequest = z.object({
+	repository: z.string(),
+	issue: z.number().int().positive(),
+	deadline: z.number(),
+});
+export const approveAction = "approve-dependencies";
+
 // Tells the owner on Slack, if the comment needs something from the owner. This
 // never throws.
 export async function notifyComment(
 	env: Env,
 	{ repository, issue, title }: Pick<IssueRequest, "repository" | "issue" | "title">,
-	{ notice, url, pull }: IssueComment,
+	{ notice, url, pull, askApproval }: IssueComment,
+	deadline?: number,
 ): Promise<void> {
 	if (notice === undefined) {
 		return;
 	}
 
 	const place = pull === undefined ? `issues/${issue}` : `pull/${pull}`;
+	const value = JSON.stringify({ repository, issue, deadline });
 	await notifyOwner(env, {
 		text: notice,
 		url: url ?? `https://github.com/${repository}/${place}`,
 		title,
+		...(askApproval &&
+			deadline !== undefined && {
+				button: {
+					label: "承認する",
+					action: approveAction,
+					value,
+					confirm:
+						"依存関係のファイルの変更を、PRに反映します。変わったファイルは、リンク先のコメントで確認できます。マージはしません。",
+				},
+			}),
 	});
 }

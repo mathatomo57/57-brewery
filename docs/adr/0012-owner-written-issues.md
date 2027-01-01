@@ -6,7 +6,7 @@ tags: [security, github]
 status: stable
 x-ai-factory-decided: "2026-12-31"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 ---
 
 # 0012 オーナーが書いた Issue だけで作業を始める
@@ -28,3 +28,4 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 - 作業に使うのはラベルを付けた時点の本文で、あとから編集しても反映されない
 - Issue のコメントは、これまでどおり指示に使わない
 - オーナーが登録した予定から作った Issue は例外とする（[ADR 0020](0020-schedule.md)）
+- オーナーが Slack のボタンで認めた案から作った Issue も例外とする（[ADR 0023](0023-slack-buttons.md)）

@@ -96,6 +96,8 @@ function validate(
 // On an issue, it starts the work. The factory puts it on its pull requests, to
 // tell them from those of people.
 export const factoryLabel = "57-brewer";
+export const approvalLabel = "allow-deps";
+export const scheduleLabel = "57-brewer:schedule";
 
 // Every pull request goes through these checks.
 export async function openPullRequest(

@@ -17,10 +17,17 @@ const weekdays = "日月火水木金土";
 export type Timing = { hour: number; minute: number; weekday?: number; date?: number };
 
 // The issue as it was when the owner added the label. Later edits have no effect.
-export type ScheduleIssue = { repository: string; issue: number; title: string; body: string };
+// With `proposed`, the owner accepted it in Slack and the bot created the issue.
+export type ScheduleIssue = {
+	repository: string;
+	issue: number;
+	title: string;
+	body: string;
+	proposed?: boolean;
+};
 
 export type StoredSchedule = {
-	request: Omit<ScheduleIssue, "body"> & { task: string; timing: Timing };
+	request: Omit<ScheduleIssue, "body" | "proposed"> & { task: string; timing: Timing };
 	nextRun: number;
 	// Failures to create the issue for `nextRun`
 	attempts: number;
@@ -65,6 +72,11 @@ export function parseSchedule(body: string): { timing: Timing; task: string } | 
 	return frequency === "毎日" ? { timing: clock, task } : undefined;
 }
 
+// The same text as the form makes, for a schedule that was not written there
+export function buildScheduleBody(frequency: string, time: string, task: string): string {
+	return `### 頻度\n\n${frequency}\n\n### 時刻\n\n${time}\n\n### 頼みたいこと\n\n${task}`;
+}
+
 // The first time after `after`
 export function nextRun({ hour, minute, weekday, date }: Timing, after: number): number {
 	const today = Math.floor((after + japanOffset) / day) * day;
@@ -96,8 +108,9 @@ export function describeTime(time: number): string {
 }
 
 export const scheduleComments = {
-	registered: (time: number) => ({
-		text: `予定を登録しました。次は${describeTime(time)}(日本時間)に作業を始めます。\n\n止めるには、このIssueを閉じてください。内容を変えるには、本文を編集してから \`57-brewer:schedule\` ラベルを外して付け直してください。`,
+	// The label counts only on an issue that the owner wrote.
+	registered: (time: number, proposed = false) => ({
+		text: `予定を登録しました。次は${describeTime(time)}(日本時間)に作業を始めます。\n\n止めるには、このIssueを閉じてください。${proposed ? "内容を変えるには、このIssueを閉じてから、Slackでもう一度登録してください。" : "内容を変えるには、本文を編集してから `57-brewer:schedule` ラベルを外して付け直してください。"}`,
 	}),
 	invalid: {
 		text: "予定を登録できませんでした。Issueフォームと同じ形で、頻度、時刻、頼みたいことを書いてください。直したら、`57-brewer:schedule` ラベルを外して付け直してください。",
@@ -121,7 +134,7 @@ export const scheduleComments = {
 export class Schedule extends DurableObject<Env> {
 	// Called when the owner adds the label. Adding it again replaces the schedule.
 	// GitHub waits for this, so it does not wait for the comment.
-	async register({ repository, issue, title, body }: ScheduleIssue): Promise<void> {
+	async register({ repository, issue, title, body, proposed }: ScheduleIssue): Promise<void> {
 		const parsed = parseSchedule(body);
 
 		if (!parsed) {
@@ -138,7 +151,9 @@ export class Schedule extends DurableObject<Env> {
 			lastIssue: this.read()?.lastIssue,
 		});
 		await this.ctx.storage.setAlarm(time);
-		this.ctx.waitUntil(this.comment({ repository, issue, title }, scheduleComments.registered(time)));
+		this.ctx.waitUntil(
+			this.comment({ repository, issue, title }, scheduleComments.registered(time, proposed)),
+		);
 	}
 
 	async cancel(): Promise<void> {

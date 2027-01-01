@@ -112,3 +112,25 @@ describe("notifyComment", () => {
 		expect(await postedText(comments.nothingToDo("Done"))).toBeUndefined();
 	});
 });
+
+describe("the button for the approval", () => {
+	const place = { repository, issue: 1, title: issue.title };
+	const buttonIn = async (report: IssueComment, deadline?: number) => {
+		const fetch = answerWith(() => Response.json({ ok: true }));
+		await notifyComment(env, place, report, deadline);
+		return JSON.stringify(await new Request(...fetch.mock.calls[0]).json());
+	};
+	const needsApproval = comments.needsApproval({ kind: "create", issue: 1 }, ["package.json"]);
+
+	it("is on the notice, and names the changes that wait", async () => {
+		const sent = await buttonIn(needsApproval, 123);
+		expect(sent).toContain("approve-dependencies");
+		expect(sent).toContain(JSON.stringify(JSON.stringify({ repository, issue: 1, deadline: 123 })));
+	});
+
+	it("is missing without a deadline, and on other notices", async () => {
+		expect(await buttonIn(needsApproval)).not.toContain("blocks");
+		vi.restoreAllMocks();
+		expect(await buttonIn(comments.failed("create", "x"), 123)).not.toContain("blocks");
+	});
+});

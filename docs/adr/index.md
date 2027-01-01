@@ -20,6 +20,7 @@
 * [0020 オーナーが登録した予定からも作業を始める](0020-schedule.md) - オーナーが Issue で登録した予定の控えを Worker が持ち、決まった日時に Issue を作って作業を始める。
 * [0021 Slack とはボットでやりとりする](0021-slack-bot.md) - 操作が必要なことを Worker が Slack のボットで知らせ、Claude Code の出力とトークンは Slack とコンテナに渡さない。
 * [0022 Slack の会話はコンテナを使わず、読むだけの Claude が答える](0022-slack-conversation.md) - スレッドごとの Durable Object が Worker から Claude を呼び、GitHub を読む道具だけを渡して、オーナーだけに答える。
+* [0023 Slack のボタンで、表示した案のとおりに作業を始める](0023-slack-buttons.md) - 会話の Claude は案を出すだけにし、オーナーがボタンを押したら、保存しておいた案のとおりに Worker が実行する。
 
 # ほかの文書に移した ADR
 

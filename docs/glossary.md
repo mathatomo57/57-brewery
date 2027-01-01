@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 ---
 
 # 用語集
@@ -15,8 +15,8 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
 
 | 用語 | 意味 | コードでの名前 |
 |---|---|---|
-| 依頼 | 作業のきっかけになる Issue。オーナーが書いたものか、予定から作ったもの。指示には、ラベルを付けた時点のタイトルと本文か、予定の控えを使う | `IssueRequest` |
-| 予定 | 決まった日時に依頼を作るために、オーナーが Issue で登録したもの。[ADR 0020](adr/0020-schedule.md) で扱いを決めた | `Schedule` |
+| 依頼 | 作業のきっかけになる Issue。オーナーが書いたものか、予定や案から作ったもの。指示には、ラベルを付けた時点のタイトルと本文か、予定の控えか、案を使う | `IssueRequest` |
+| 予定 | 決まった日時に依頼を作るために、オーナーが Issue か案で登録したもの。[ADR 0020](adr/0020-schedule.md) で扱いを決めた | `Schedule` |
 | オーナー | 作業の開始と承認ができる、ただ 1 人の GitHub ユーザー | `GITHUB_OWNER_ID` |
 | 実行 | 1 つの依頼に対する 1 回分の作業。開始から報告まで | `IssueJob` |
 | 対象リポジトリ | ファクトリーが作業するリポジトリ。一覧にないリポジトリの通知は無視する | `GITHUB_REPOSITORIES` |
@@ -24,7 +24,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
 | タスク | 作業場で Claude Code を 1 回動かすこと。上限は 30 分 | `startTask`、`TaskStatus` |
 | チェックアウト | clone したリポジトリ、ブランチ、コミットの記録。変更を比べる基準になる | `Checkout` |
 | 変更 | チェックアウトのコミットと比べて、追加、編集、削除されたファイル | `ChangedFile` |
-| 承認 | 依存関係のファイルを含む変更を PR にしてよいという、オーナーの許可 | `allow-deps` ラベル |
+| 承認 | 依存関係のファイルを含む変更を PR にしてよいという、オーナーの許可 | `allow-deps` ラベル、`approveWaiting` |
 | レビュー | オーナーか、一覧にあるボットが PR に付けたもの。正しいとは限らない | `ReviewReference` |
 | 指摘 | レビューに書かれた問題の 1 つ。正しい、間違い、判断できないのどれかに判定する | `ReviewPoint` |
 | 取り込み | 最新の `main` を PR のブランチにマージすること。衝突したときだけタスクを動かす | `inspectBranch`、`mergeMain` |
@@ -35,6 +35,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
 | 操作 | 判断の結果として行うこと。clone、タスクの開始、PR の作成、コメントなど | `JobAction` |
 | 通知 | オーナーの操作が必要になったことを Slack で知らせるもの。[ADR 0021](adr/0021-slack-bot.md) で扱いを決めた | `Report` の `notice`、`notifyOwner` |
 | 会話 | オーナーとボットが Slack の 1 つのスレッドでするやりとり。[ADR 0022](adr/0022-slack-conversation.md) で扱いを決めた | `Conversation` |
+| 案 | 会話の中でボットが書いた、依頼か予定の下書き。オーナーがボタンを押すと、そのとおりに依頼や予定になる。[ADR 0023](adr/0023-slack-buttons.md) で扱いを決めた | `Proposal` |
 | 知識 | 対象リポジトリの概念、関係、決定を書いた OKF の文書。[ADR 0019](adr/0019-repository-knowledge.md) で扱いを決めた | `knowledge.ts` |
 | 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分。タスクが動いている間は `github.com` への通信も止める | `Outbound` |
 
@@ -47,6 +48,10 @@ flowchart LR
   オーナー -- 登録する --> 予定
   オーナー -- 質問や相談をする --> 会話
   会話 -- 読む --> 対象リポジトリ
+  会話 -- 1 対 多 --> 案
+  オーナー -- ボタンを押す --> 案
+  案 -- 1 対 0 か 1 --> 依頼
+  案 -- 1 対 0 か 1 --> 予定
   予定 -- 1 対 多 --> 依頼
   依頼 -- 1 対 多 --> 実行
   進行役 -- 進める --> 実行

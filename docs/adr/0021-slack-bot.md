@@ -5,8 +5,8 @@ description: 操作が必要なことを Worker が Slack のボットで知ら�
 tags: [architecture, security]
 status: stable
 x-ai-factory-decided: "2027-01-02"
-x-ai-factory-implementation: partial
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
+x-ai-factory-implementation: done
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 sources:
   - id: design
     resource: https://github.com/mathatomo57/57-brewery/issues/62
@@ -43,7 +43,7 @@ sources:
 - 対象リポジトリの名前と Issue のタイトルが Slack に残る
 - 送信は 1 回だけ試す。Slack が投稿したか分からないときに繰り返すと、同じ通知が重なるため。届かなかった通知は GitHub で確認する
 - GitHub へのコメントと同じように、送った直後に再起動すると同じ通知が 2 回届くことがある
-- 会話の仕組みは [0022](0022-slack-conversation.md) で決めた。ボタンでの操作はまだ実装していない
+- 会話の仕組みは [0022](0022-slack-conversation.md) で決めた。ボタンでの操作は [0023](0023-slack-buttons.md) で決めた
 
 設定の手順と、通知するものの一覧は [Slack で通知を受け取り、会話する](../slack.md) にあります。
 
