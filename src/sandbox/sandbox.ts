@@ -812,6 +812,9 @@ export class AgentSandbox extends DurableObject<Env> {
       ANTHROPIC_API_KEY: "provided-by-worker",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       IS_SANDBOX: "1",
+      // When a background command ends after the final answer, Claude Code
+      // answers again. That answer would replace the summary of the work.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
       // Packages cannot run code while they are installed. Outbound blocks the
       // requests for audits.
       npm_config_ignore_scripts: "true",
