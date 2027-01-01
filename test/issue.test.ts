@@ -152,10 +152,12 @@ const comments = (issue: number) =>
 		.toArray();
 // The fake GitHub gives every pull request this number.
 const prComments = () => comments(7);
+const notices: Array<string> = [];
 const pullRequests = () => sent.filter(({ path }) => path.endsWith("/pulls"));
 
 beforeEach(() => {
 	sent.length = 0;
+	notices.length = 0;
 	blobContents.length = 0;
 	commentRequests = "answer";
 	branchHead = "s";
@@ -184,6 +186,11 @@ beforeEach(() => {
 
 		if (url.hostname === "logs.example") {
 			return new Response("lint failed");
+		}
+
+		if (url.hostname === "slack.com") {
+			notices.push(z.object({ text: z.string() }).parse(await request.json()).text);
+			return Response.json({ ok: true });
 		}
 
 		if (url.hostname !== "api.github.com") {
@@ -688,6 +695,11 @@ describe("work on an issue", { tags: ["container"] }, () => {
 		expect(pullRequests()[0].title).toBe("挨拶を追加する");
 		expect(pullRequests()[0].body).toContain("Closes #1\n\n```text\nDone @someone\n```");
 		expect(comments(1)[2]).toContain("https://github.com/test-owner/test-repo/pull/7");
+		// Only these two needed the owner. The notices leave out the result of the task.
+		await vi.waitFor(() => expect(notices).toHaveLength(2));
+		expect(notices[0]).toContain("承認が必要です");
+		expect(notices[1]).toContain("<https://github.com/test-owner/test-repo/pull/7|");
+		expect(notices.join()).not.toContain("Done");
 		expect(await stored(1, approvalKey)).toBeUndefined();
 		expect(await stored(1, savedChangesKey)).toBeUndefined();
 

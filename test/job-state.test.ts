@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { MergeResult } from "../src/github/branches";
 import { comments } from "../src/factory/issue-job";
-import type { IssueJob } from "../src/factory/issue-job";
+import type { IssueJob, Report } from "../src/factory/issue-job";
 import { decide } from "../src/factory/job-state";
 import type { JobAction, JobEvent, JobState } from "../src/factory/job-state";
 
@@ -45,7 +45,7 @@ function stateIn(phase: Phase, changes: Partial<JobState> = {}): JobState {
 }
 
 const emptyState: JobState = { ...stateIn("done"), job: undefined };
-const onPull = (text: string) => ({ text, pull: 7 });
+const onPull = (report: Report) => ({ ...report, pull: 7 });
 const typesOf = (actions: Array<JobAction>) => actions.map(({ type }) => type);
 
 const workRequested = (delivery: string): JobEvent => ({
@@ -241,16 +241,16 @@ describe("ending a job", () => {
 	});
 
 	it.each([
-		{ kind: "create" as const, text: comments.noChanges("Done") },
-		{ kind: "fix" as const, failedRunId: 1, text: comments.couldNotFix("Done") },
-	])("ends a $kind job without changes", ({ text, ...kind }) => {
+		{ kind: "create" as const, report: comments.noChanges("Done") },
+		{ kind: "fix" as const, failedRunId: 1, report: comments.couldNotFix("Done") },
+	])("ends a $kind job without changes", ({ report, ...kind }) => {
 		const { state } = decide(
 			stateIn("publishing", { job: { ...jobIn("publishing", { result: "Done" }), ...kind } }),
 			{ type: "collected", changes: "none" },
 			now,
 		);
 		expect(state.job?.phase).toBe("done");
-		expect(state.pendingComment).toEqual(kind.kind === "create" ? { text } : onPull(text));
+		expect(state.pendingComment).toEqual(kind.kind === "create" ? report : onPull(report));
 	});
 
 	it("keeps the destination of a comment when a new run replaces the job", () => {
@@ -265,7 +265,7 @@ describe("ending a job", () => {
 		const job: IssueJob = { ...jobIn("publishing"), kind: "create", prUrl: undefined };
 		const result = { state: "opened" as const, url, number: 7, branch: job.branch, commit: "b" };
 		const { state } = decide(stateIn("publishing", { job }), { type: "published", result }, now);
-		expect(state.pendingComment).toEqual({ text: comments.opened(url) });
+		expect(state.pendingComment).toEqual(comments.opened(url));
 	});
 
 	it("stops the container before it publishes", () => {
@@ -297,7 +297,7 @@ describe("ending a job", () => {
 		const decision = decide(stateIn("publishing", { job }), noChanges, now);
 		expect(decision.state.job?.phase).toBe("done");
 		expect(decision.state.pendingComment).toEqual({
-			text: comments.nothingToDo("Done"),
+			...comments.nothingToDo("Done"),
 			close: true,
 		});
 	});

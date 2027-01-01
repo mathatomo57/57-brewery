@@ -35,12 +35,12 @@ describe("comments.needsApproval", () => {
 	const paths = ["package.json"];
 
 	it("stays the same as before when the summary is empty", () => {
-		expect(comments.needsApproval(job, paths)).toBe(comments.needsApproval(job, paths, ""));
-		expect(comments.needsApproval(job, paths)).not.toContain("Done");
+		expect(comments.needsApproval(job, paths)).toEqual(comments.needsApproval(job, paths, ""));
+		expect(comments.needsApproval(job, paths).text).not.toContain("Done");
 	});
 
 	it("adds the summary, quoted, when it is not empty", () => {
-		const text = comments.needsApproval(job, paths, "Done");
+		const { text } = comments.needsApproval(job, paths, "Done");
 		expect(text).toContain("Done");
 		expect(text).toContain("```text\nDone\n```");
 	});

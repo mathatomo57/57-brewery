@@ -12,12 +12,21 @@ const path = new URL("settings.env", import.meta.url);
  * @returns {string}
  */
 export function setting(name, mode) {
-	const file = existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
-	const value = process.env[name] ?? file[name];
+	const value = optionalSetting(name);
 	// Tests and type checks run without these values, but a deploy must not replace
 	// the settings of the running Worker with empty values.
 	if (!value && mode === "production") {
 		throw new Error(`Set ${name} in settings.env. See settings.env.example.`);
 	}
-	return value ?? "";
+	return value;
+}
+
+/**
+ * Reads a setting that turns a feature on. Without it, the value is empty.
+ * @param {string} name
+ * @returns {string}
+ */
+export function optionalSetting(name) {
+	const file = existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
+	return process.env[name] ?? file[name] ?? "";
 }

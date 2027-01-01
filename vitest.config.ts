@@ -30,6 +30,9 @@ export default defineConfig({
 					GITHUB_OWNER_ID: "1001",
 					GITHUB_REVIEWER_BOT_IDS: "2001 2002",
 					GITHUB_WEBHOOK_SECRET: "test-webhook-secret",
+					SLACK_CHANNEL_ID: "C01",
+					SLACK_OWNER_ID: "U01",
+					SLACK_BOT_TOKEN: "test-slack-token",
 					GITHUB_APP_PRIVATE_KEY: privateKey
 						.export({ type: "pkcs8", format: "der" })
 						.toString("base64"),
