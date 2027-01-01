@@ -86,15 +86,16 @@ Docker が必要。
 
 1. マージする前に、PR に `enhancement`（機能追加）か `bug`（バグ修正）のラベルを付ける。リリースノートの分類に使う
 2. [`package.json`](../package.json) の `version` を上げる PR をマージし、デプロイする
-3. GitHub の Releases で、デプロイしたコミットに `v0.1.0` の形のタグを付ける。「Generate release notes」で説明を作る
+3. GitHub の Releases で、デプロイしたコミットに `0.1.0` の形のタグを付ける。`v` は付けない。「Generate release notes」で説明を作る
 
-`v` で始まるタグはルールセットで変更と削除を禁止している。付け間違えたら、次の番号でリリースし直す。
+数字で始まるタグはルールセットで変更と削除を禁止している。付け間違えたら、次の番号でリリースし直す。
 
 ## 依存関係の更新
 
 [`.github/dependabot.yml`](../.github/dependabot.yml) の設定で、Dependabot が週に 1 回、種類ごとに 1 つの PR にまとめる。次のものは対象外なので、人が更新する。
 
 - `vite`、`vite-plus`、`vitest`: `package.json` の `overrides` と同時に変える必要がある
+- Node.js のメジャーバージョン: [`Dockerfile`](../Dockerfile) と、検査の `.github/workflows/check.yml` をそろえる
 - Claude Code: [`Dockerfile`](../Dockerfile) の中でインストールしている
 
 Bun のパッケージでは、脆弱性を直す PR は自動で作られない。
