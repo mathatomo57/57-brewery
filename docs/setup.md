@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:01:02Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:09:46Z" }
 ---
 
 # 画面で行う設定
@@ -79,3 +79,22 @@ Docker が必要。
 1. `main` の検査が成功していることを確認する
 2. `npx cf deploy --secrets-file .dev.vars` を実行する
 3. 署名のない Webhook と、トークンのない API へのリクエストに 401 が返ることを確認する
+
+## リリース
+
+番号の決め方は [ADR 0018](adr/0018-versioning.md) にある。
+
+1. マージする前に、PR に `enhancement`（機能追加）か `bug`（バグ修正）のラベルを付ける。リリースノートの分類に使う
+2. [`package.json`](../package.json) の `version` を上げる PR をマージし、デプロイする
+3. GitHub の Releases で、デプロイしたコミットに `v0.1.0` の形のタグを付ける。「Generate release notes」で説明を作る
+
+`v` で始まるタグはルールセットで変更と削除を禁止している。付け間違えたら、次の番号でリリースし直す。
+
+## 依存関係の更新
+
+[`.github/dependabot.yml`](../.github/dependabot.yml) の設定で、Dependabot が週に 1 回、種類ごとに 1 つの PR にまとめる。次のものは対象外なので、人が更新する。
+
+- `vite`、`vite-plus`、`vitest`: `package.json` の `overrides` と同時に変える必要がある
+- Claude Code: [`Dockerfile`](../Dockerfile) の中でインストールしている
+
+Bun のパッケージでは、脆弱性を直す PR は自動で作られない。
