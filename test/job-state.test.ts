@@ -45,6 +45,7 @@ function stateIn(phase: Phase, changes: Partial<JobState> = {}): JobState {
 }
 
 const emptyState: JobState = { ...stateIn("done"), job: undefined };
+const onPull = (text: string) => ({ text, pull: 7 });
 const typesOf = (actions: Array<JobAction>) => actions.map(({ type }) => type);
 
 const workRequested = (delivery: string): JobEvent => ({
@@ -124,7 +125,7 @@ describe("starting work", () => {
 			approved: true,
 			hasSavedChanges: true,
 			approvalDeadline: now + 1,
-			pendingComment: "前の結果",
+			pendingComment: { text: "前の結果" },
 		});
 		expect(decide(state, workRequested("delivery-2"), now)).toEqual({
 			state: {
@@ -139,7 +140,7 @@ describe("starting work", () => {
 				approved: true,
 				hasSavedChanges: false,
 				approvalDeadline: undefined,
-				pendingComment: "前の結果",
+				pendingComment: { text: "前の結果" },
 			},
 			alarm: now,
 			actions: [],
@@ -170,7 +171,7 @@ describe("starting work", () => {
 		const state = stateIn("done", { job: jobIn("done", { fixAttempts: 2 }) });
 		expect(decide(state, checkFailed, now)).toEqual({
 			state,
-			actions: [{ type: "comment", text: comments.couldNotFix(url) }],
+			actions: [{ type: "comment", comment: onPull(comments.couldNotFix()) }],
 		});
 	});
 
@@ -178,9 +179,7 @@ describe("starting work", () => {
 		expect(decide(stateIn("starting"), prepared("a"), now).actions).toEqual([
 			{ type: "start-task", prompt: "p" },
 		]);
-		expect(decide(stateIn("starting"), prepared("b"), now).state.pendingComment).toBe(
-			comments.branchMoved(url),
-		);
+		expect(decide(stateIn("starting"), prepared("b"), now).state.pendingComment).toEqual(onPull(comments.branchMoved()));
 	});
 });
 
@@ -201,11 +200,11 @@ describe("an alarm", () => {
 	it.each<[Phase]>([["starting"], ["publishing"]])("reports an interruption in %s", (phase) => {
 		const decision = decide(stateIn(phase), alarm, now);
 		expect(decision.state.job?.phase).toBe("done");
-		expect(decision.state.pendingComment).toBe(comments.interrupted("fix"));
+		expect(decision.state.pendingComment).toEqual(onPull(comments.interrupted("fix")));
 	});
 
 	it.each(phases)("sends a saved comment before anything else in %s", (phase) => {
-		const state = stateIn(phase, { pendingComment: "結果" });
+		const state = stateIn(phase, { pendingComment: { text: "結果" } });
 		expect(decide(state, alarm, now)).toEqual({
 			state,
 			alarm: now,
@@ -220,7 +219,7 @@ describe("an alarm", () => {
 		const expired = decide(state, alarm, now + 1).state;
 		expect(expired.job?.phase).toBe("done");
 		expect(expired.hasSavedChanges).toBe(false);
-		expect(expired.pendingComment).toBe(comments.approvalExpired("fix"));
+		expect(expired.pendingComment).toEqual(onPull(comments.approvalExpired("fix")));
 	});
 
 	it("checks a task that was started through the API", () => {
@@ -243,7 +242,7 @@ describe("ending a job", () => {
 
 	it.each([
 		{ kind: "create" as const, text: comments.noChanges("Done") },
-		{ kind: "fix" as const, failedRunId: 1, text: comments.couldNotFix(url, "Done") },
+		{ kind: "fix" as const, failedRunId: 1, text: comments.couldNotFix("Done") },
 	])("ends a $kind job without changes", ({ text, ...kind }) => {
 		const { state } = decide(
 			stateIn("publishing", { job: { ...jobIn("publishing", { result: "Done" }), ...kind } }),
@@ -251,7 +250,22 @@ describe("ending a job", () => {
 			now,
 		);
 		expect(state.job?.phase).toBe("done");
-		expect(state.pendingComment).toBe(text);
+		expect(state.pendingComment).toEqual(kind.kind === "create" ? { text } : onPull(text));
+	});
+
+	it("keeps the destination of a comment when a new run replaces the job", () => {
+		const ended = decide(stateIn("starting"), prepared("b"), now).state;
+		const { state } = decide(ended, workRequested("delivery-2"), now);
+		expect(state.job).toMatchObject({ kind: "create", phase: "queued" });
+		expect(state.job?.prUrl).toBeUndefined();
+		expect(state.pendingComment).toEqual(onPull(comments.branchMoved()));
+	});
+
+	it("reports the new pull request on the issue", () => {
+		const job: IssueJob = { ...jobIn("publishing"), kind: "create", prUrl: undefined };
+		const result = { state: "opened" as const, url, number: 7, branch: job.branch, commit: "b" };
+		const { state } = decide(stateIn("publishing", { job }), { type: "published", result }, now);
+		expect(state.pendingComment).toEqual({ text: comments.opened(url) });
 	});
 
 	it("stops the container before it publishes", () => {
@@ -270,7 +284,7 @@ describe("ending a job", () => {
 			job: { phase: "waiting" },
 			hasSavedChanges: true,
 			approvalDeadline: now + week,
-			pendingComment: comments.needsApproval(["package.json"]),
+			pendingComment: onPull(comments.needsApproval(jobIn("waiting"), ["package.json"])),
 		});
 		// Not the deadline, so that a restart does not delay the comment.
 		expect(decision.alarm).toBe(now);
@@ -305,7 +319,7 @@ describe("ending a job", () => {
 		const { state } = decide(stateIn(phase, { approved: true }), event, now);
 		expect(state.job?.phase).toBe("done");
 		expect(state.approved).toBe(true);
-		expect(state.pendingComment).toBe(comments.changesLost("fix"));
+		expect(state.pendingComment).toEqual(onPull(comments.changesLost("fix")));
 	});
 });
 
@@ -323,7 +337,7 @@ describe("a failed check during other work", () => {
 			failedRunId: 2,
 			fixAttempts: 1,
 		});
-		expect(ended.state.pendingComment).toBe(comments.couldNotFix(url, ""));
+		expect(ended.state.pendingComment).toEqual(onPull(comments.couldNotFix("")));
 		expect(ended.alarm).toBe(now);
 	});
 
@@ -385,7 +399,7 @@ describe("a review", () => {
 		const job = { ...jobIn("done"), reviews: 2 };
 		const { state, actions } = decide(stateIn("done", { job }), reviewSubmitted(3), now);
 		expect(state.job?.phase).toBe("done");
-		expect(actions).toEqual([{ type: "comment", text: comments.reviewLimit(url) }]);
+		expect(actions).toEqual([{ type: "comment", comment: onPull(comments.reviewLimit()) }]);
 		expect(decide(state, reviewSubmitted(4), now).actions).toEqual([]);
 	});
 
@@ -417,7 +431,7 @@ describe("a review", () => {
 			reviewedCommit: "a",
 			fixAttempts: 0,
 		});
-		expect(decision.state.pendingComment).toBe(comments.reviewConfirmed(points));
+		expect(decision.state.pendingComment).toEqual(onPull(comments.reviewConfirmed(points)));
 		expect(decision.alarm).toBe(now);
 		expect(typesOf(decision.actions)).toEqual(["stop-container", "send-pending-comment"]);
 	});
@@ -426,13 +440,13 @@ describe("a review", () => {
 		const points = [point("invalid", 1), point("unclear", 2)];
 		const { state } = decide(checking(), judged(points), now);
 		expect(state.job?.phase).toBe("done");
-		expect(state.pendingComment).toBe(comments.reviewRejected(url, points));
+		expect(state.pendingComment).toEqual(onPull(comments.reviewRejected(points)));
 	});
 
 	it("fails without verdicts", () => {
 		const { state } = decide(checking(), succeeded, now);
 		expect(state.job?.phase).toBe("done");
-		expect(state.pendingComment).toContain("had no verdicts");
+		expect(state.pendingComment?.text).toContain("had no verdicts");
 	});
 
 	it("is not fixed on another commit than the checked one", () => {
@@ -440,9 +454,7 @@ describe("a review", () => {
 		const starting = decide({ ...queued, pendingComment: undefined }, { type: "alarm" }, now).state;
 		expect(starting.job).toMatchObject({ kind: "review-fix", phase: "starting" });
 		expect(typesOf(decide(starting, prepared("a"), now).actions)).toEqual(["start-task"]);
-		expect(decide(starting, prepared("b"), now).state.pendingComment).toBe(
-			comments.branchMoved(url),
-		);
+		expect(decide(starting, prepared("b"), now).state.pendingComment).toEqual(onPull(comments.branchMoved()));
 	});
 });
 
@@ -555,7 +567,7 @@ describe("merging main", () => {
 		const conflict = merged({ state: "conflict" });
 		const { state } = decide(merging({ target: "m", mergeFixes: 3 }), conflict, now);
 		expect(state.job).toMatchObject({ phase: "done", mergeFixes: 3, mergeStopped: true });
-		expect(state.pendingComment).toBe(comments.mergeLimit(url));
+		expect(state.pendingComment).toEqual(onPull(comments.mergeLimit()));
 		expect(decide(state, moved, now).actions).toEqual([]);
 		expect(decide(state, moved, now).state.job?.phase).toBe("done");
 	});
@@ -577,6 +589,6 @@ describe("merging main", () => {
 		const event: JobEvent = { type: "operation-failed", error: "GitHub: 500" };
 		const { state } = decide(merging({ target: "m" }), event, now);
 		expect(state.job?.phase).toBe("done");
-		expect(state.pendingComment).toBe(comments.mergeFailed(url, "GitHub: 500"));
+		expect(state.pendingComment).toEqual(onPull(comments.mergeFailed("GitHub: 500")));
 	});
 });

@@ -6,7 +6,7 @@ tags: [cost, github, security]
 status: stable
 x-ai-factory-decided: "2027-01-01"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:56:15Z" }
 sources:
   - id: reviews-api
     resource: https://docs.github.com/en/rest/pulls/reviews
@@ -29,7 +29,7 @@ PR にはオーナーのほかに CodeRabbit や Codex もレビューを付け�
 レビューへの対応を、確かめるタスクと直すタスクに分けます。
 
 1. 確かめるタスクは指摘を 1 つずつコードと照らし、「正しい」「間違い」「判断できない」のどれかに判定する。変えたファイルは使わない
-2. 判定と根拠を Issue にコメントする
+2. 判定と根拠を PR にコメントする
 3. 正しい指摘があるときだけ、新しいコンテナで直すタスクを始め、同じブランチにコミットを追加する
 
 判定は `--json-schema` で決まった形の JSON として受け取ります。形が違えば失敗として扱います。
@@ -51,7 +51,7 @@ PR にはオーナーのほかに CodeRabbit や Codex もレビューを付け�
 
 ### 上限
 
-レビューは 1 回の実行につき 2 回まで受け付けます。直すタスクを始めるときに、[自動修正](0009-fix-failed-checks.md)の回数を 0 に戻します。上限を超えたことは、1 回の実行につき 1 度だけ Issue にコメントします。タスクは、[衝突の修正](0016-merge-main.md)を含めて 1 回の実行につき最大 14 回です。
+レビューは 1 回の実行につき 2 回まで受け付けます。直すタスクを始めるときに、[自動修正](0009-fix-failed-checks.md)の回数を 0 に戻します。上限を超えたことは、1 回の実行につき 1 度だけ PR にコメントします。タスクは、[衝突の修正](0016-merge-main.md)を含めて 1 回の実行につき最大 14 回です。
 
 ## 結果
 

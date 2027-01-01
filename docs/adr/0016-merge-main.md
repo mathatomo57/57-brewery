@@ -6,7 +6,7 @@ tags: [cost, github]
 status: stable
 x-ai-factory-decided: "2027-01-01"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:56:15Z" }
 sources:
   - id: merges-api
     resource: https://docs.github.com/en/rest/branches/branches#merge-a-branch
@@ -30,7 +30,7 @@ sources:
 `main` への push を受け取ったときと、ファクトリーが PR のブランチにコミットを追加したときに、最新の `main` を PR に取り込みます。
 
 1. GitHub の「Merge a branch」の API で取り込む。コンテナも Claude Code も使わない
-2. 衝突しなければ、できたコミットを記録する。Issue にはコメントしない
+2. 衝突しなければ、できたコミットを記録する。コメントはしない
 3. 衝突したら、コンテナで `git merge --no-commit` を実行し、Claude Code に直させる
 
 取り込んだあとの検査が失敗したら、[自動修正](0009-fix-failed-checks.md)が動きます。PR のマージは人が行います。
@@ -56,11 +56,11 @@ sources:
 
 ### 上限
 
-衝突の修正は 1 回の実行につき 3 回までです。Claude Code を起動する前に数えます。上限を超えたら Issue にコメントし、その PR への取り込みをやめます。衝突しない取り込みは数えません。
+衝突の修正は 1 回の実行につき 3 回までです。Claude Code を起動する前に数えます。上限を超えたら PR にコメントし、その PR への取り込みをやめます。衝突しない取り込みは数えません。
 
 ## 結果
 
 - `main` が進むたびに、開いている PR の検査がもう一度動く
 - 依存関係を変えた PR で衝突を直すと、以前に承認していても、もう一度承認が必要になる
 - 取り込みに失敗したら、`main` が次に進むまでやり直さない
-- GitHub App には Workflows の権限がない。`main` で `.github/workflows` が変わったときに取り込めるかは確かめていない。断られたら Issue に報告する
+- GitHub App には Workflows の権限がない。`main` で `.github/workflows` が変わったときに取り込めるかは確かめていない。断られたら PR に報告する

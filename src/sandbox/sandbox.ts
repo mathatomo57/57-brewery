@@ -5,14 +5,16 @@ import { isObjectId, parseRawDiff } from "./changes";
 import type { ChangedFile } from "./changes";
 import {
   buildPrompt,
-  commentOnIssue,
+  commentFor,
   comments,
   deniedOperationsNote,
   fetchFixPrompt,
   fetchReview,
+  sendComment,
 } from "../factory/issue-job";
 import type {
   DeniedOperation,
+  IssueComment,
   IssueJob,
   IssueRequest,
   ReviewReference,
@@ -342,7 +344,7 @@ export class AgentSandbox extends DurableObject<Env> {
       approved: kv.get(approvalKey) === true,
       hasSavedChanges: kv.get(savedChangesKey) !== undefined,
       approvalDeadline: kv.get<number>(approvalDeadlineKey),
-      pendingComment: kv.get<string>(pendingCommentKey),
+      pendingComment: this.readPendingComment(),
     };
   }
 
@@ -368,7 +370,7 @@ export class AgentSandbox extends DurableObject<Env> {
     }
   }
 
-  private putOrDelete(key: string, value: IssueJob | string | number | true | undefined): void {
+  private putOrDelete(key: string, value: IssueJob | IssueComment | number | true | undefined): void {
     if (value === undefined) {
       this.ctx.storage.kv.delete(key);
     } else {
@@ -392,7 +394,7 @@ export class AgentSandbox extends DurableObject<Env> {
     try {
       switch (action.type) {
         case "comment":
-          await this.comment(job, action.text);
+          await this.comment(job, action.comment);
           return undefined;
         case "send-pending-comment":
           return await this.sendPendingComment(job);
@@ -485,7 +487,7 @@ export class AgentSandbox extends DurableObject<Env> {
     }
 
     if (comment !== undefined) {
-      await this.comment(job, comment);
+      await this.comment(job, commentFor(job, comment));
     }
 
     const clone = await this.cloneRepository(
@@ -514,7 +516,7 @@ export class AgentSandbox extends DurableObject<Env> {
       await this.container.destroy();
     }
 
-    await this.comment(job, comments.mergeStarted);
+    await this.comment(job, commentFor(job, comments.mergeStarted));
     const clone = await this.cloneRepository(repository, branch, true);
 
     if (clone.exitCode !== 0) {
@@ -674,21 +676,27 @@ export class AgentSandbox extends DurableObject<Env> {
 
   // Only alarm handlers do this, and they never overlap, so the saved comment
   // cannot change while it is sent. A restart after the request can repeat it.
-  private async sendPendingComment(job: IssueJob): Promise<JobEvent> {
-    const text = this.ctx.storage.kv.get<string>(pendingCommentKey);
+  // Versions before comments could go on the pull request stored only the text.
+  private readPendingComment(): IssueComment | undefined {
+    const stored = this.ctx.storage.kv.get<IssueComment | string>(pendingCommentKey);
+    return typeof stored === "string" ? { text: stored } : stored;
+  }
 
-    if (text !== undefined) {
-      await this.comment(job, text);
+  private async sendPendingComment(job: IssueJob): Promise<JobEvent> {
+    const comment = this.readPendingComment();
+
+    if (comment !== undefined) {
+      await this.comment(job, comment);
     }
 
     return { type: "comment-finished" };
   }
 
   // A comment that fails must not repeat or stop the work.
-  private async comment(job: IssueJob, text: string): Promise<void> {
+  private async comment(job: IssueJob, comment: IssueComment): Promise<void> {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
-        await commentOnIssue(this.env, job, text);
+        await sendComment(this.env, job, comment);
         return;
       } catch (error) {
         console.error("Could not comment on the issue", error);

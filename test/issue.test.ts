@@ -3,7 +3,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { sandboxName } from "../src/entry/webhook";
-import type { IssueJob } from "../src/factory/issue-job";
+import type { IssueComment, IssueJob } from "../src/factory/issue-job";
 import { startMergeScript } from "../src/factory/merge";
 import {
 	approvalDeadlineKey,
@@ -146,6 +146,8 @@ const comments = (issue: number) =>
 		.filter(({ path }) => path.endsWith(`/issues/${issue}/comments`))
 		.map(({ body }) => body)
 		.toArray();
+// The fake GitHub gives every pull request this number.
+const prComments = () => comments(7);
 const pullRequests = () => sent.filter(({ path }) => path.endsWith("/pulls"));
 
 beforeEach(() => {
@@ -517,6 +519,7 @@ describe("push webhook", () => {
 				}),
 			]);
 			expect(comments(950)).toEqual([]);
+			expect(prComments()).toEqual([]);
 			expect(await isRunning(950)).toBe(false);
 			expect((await stored<IssueJob>(951, jobKey))?.lastCommit).toBe(fixCommit);
 		},
@@ -900,7 +903,7 @@ describe("comments across a restart", { tags: ["container"] }, () => {
 		await seed(issue, "approved", { [savedChangesKey]: changes(path) });
 		await vi.waitFor(() => expect(comments(issue)).toHaveLength(1));
 		expect((await stored<IssueJob>(issue, jobKey))?.phase).toBe(phase);
-		expect(await stored(issue, pendingCommentKey)).toContain(text);
+		expect((await stored<IssueComment>(issue, pendingCommentKey))?.text).toContain(text);
 		const alarm = await alarmOf(issue);
 		expect(alarm).not.toBeNull();
 		expect(alarm).toBeLessThanOrEqual(Date.now());
@@ -945,50 +948,50 @@ const branchUpdates = () => sent.filter(({ path }) => path.endsWith("/git/refs/h
 
 describe("fixing a failed check", { tags: ["container"] }, () => {
 	it("fixes a failure in the container and commits to the same branch", async () => {
-		await label(7);
-		await waitForPhase(7, "working");
-		await finishTask(7, "echo original >file.txt");
-		await waitForPhase(7, "done");
+		await label(17);
+		await waitForPhase(17, "working");
+		await finishTask(17, "echo original >file.txt");
+		await waitForPhase(17, "done");
 		expect(pullRequests()).toHaveLength(1);
-		await moveToTestBranch(7);
+		await moveToTestBranch(17);
 
-		expect(await startFix(7, 1, fixCommit)).toBe("started");
-		await waitForPhase(7, "working");
-		expect(comments(7).at(-1)).toContain("検査の失敗を直しています");
+		expect(await startFix(17, 1, fixCommit)).toBe("started");
+		await waitForPhase(17, "working");
+		expect(prComments().at(-1)).toContain("検査の失敗を直しています");
 
-		await finishTask(7, "echo fixed >>file.txt");
-		await waitForPhase(7, "done");
-		expect(comments(7).at(-1)).toContain("修正を追加しました");
+		await finishTask(17, "echo fixed >>file.txt");
+		await waitForPhase(17, "done");
+		expect(prComments().at(-1)).toContain("修正を追加しました");
 		// A fix adds a commit; it does not open another pull request.
 		expect(pullRequests()).toHaveLength(1);
 		expect(branchUpdates()).toHaveLength(1);
 
-		const afterFirstFix = await stored<IssueJob>(7, jobKey);
+		const afterFirstFix = await stored<IssueJob>(17, jobKey);
 		expect(afterFirstFix?.fixAttempts).toBe(1);
 		expect(afterFirstFix?.branch).toBe("test");
 		expect(afterFirstFix?.lastCommit).toBeDefined();
 		expect(afterFirstFix?.lastCommit).not.toBe(fixCommit);
 
 		// The fake GitHub does not move the branch, so record its real commit again.
-		await moveToTestBranch(7);
-		expect(await startFix(7, 2, fixCommit)).toBe("started");
-		await waitForPhase(7, "working");
-		await finishTask(7, "true", true);
-		await waitForPhase(7, "done");
-		await vi.waitFor(() => expect(comments(7).at(-1)).toContain("作業に失敗しました"));
+		await moveToTestBranch(17);
+		expect(await startFix(17, 2, fixCommit)).toBe("started");
+		await waitForPhase(17, "working");
+		await finishTask(17, "true", true);
+		await waitForPhase(17, "done");
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("作業に失敗しました"));
 
-		const afterSecondFix = await stored<IssueJob>(7, jobKey);
+		const afterSecondFix = await stored<IssueJob>(17, jobKey);
 		expect(afterSecondFix?.fixAttempts).toBe(2);
 		// The failed attempt did not commit, so the recorded commit is unchanged.
 		expect(afterSecondFix?.lastCommit).toBe(fixCommit);
 		expect(branchUpdates()).toHaveLength(1);
 
 		// A third failure of the same commit has reached the limit, so no task starts.
-		const before = comments(7).length;
-		expect(await startFix(7, 3, afterSecondFix?.lastCommit ?? "")).toBe("ignored");
-		expect(await stored<IssueJob>(7, jobKey)).toEqual(afterSecondFix);
-		expect(comments(7)).toHaveLength(before + 1);
-		expect(comments(7).at(-1)).toContain("自動では直せませんでした");
+		const before = prComments().length;
+		expect(await startFix(17, 3, afterSecondFix?.lastCommit ?? "")).toBe("ignored");
+		expect(await stored<IssueJob>(17, jobKey)).toEqual(afterSecondFix);
+		expect(prComments()).toHaveLength(before + 1);
+		expect(prComments().at(-1)).toContain("自動では直せませんでした");
 	}, 60_000);
 
 	it("says that it could not fix the checks when nothing changed", async () => {
@@ -997,7 +1000,7 @@ describe("fixing a failed check", { tags: ["container"] }, () => {
 		await waitForPhase(9, "working");
 		await finishTask(9, "true");
 		await waitForPhase(9, "done");
-		await vi.waitFor(() => expect(comments(9).at(-1)).toContain("自動では直せませんでした"));
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("自動では直せませんでした"));
 		expect(branchUpdates()).toHaveLength(0);
 	}, 60_000);
 
@@ -1006,7 +1009,7 @@ describe("fixing a failed check", { tags: ["container"] }, () => {
 		await seedJob(10, jobFor(10, { branch: "test", lastCommit: older }));
 		expect(await startFix(10, 1, older)).toBe("started");
 		await waitForPhase(10, "done");
-		await vi.waitFor(() => expect(comments(10).at(-1)).toContain("新しいコミットがある"));
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("新しいコミットがある"));
 		expect(await isRunning(10)).toBe(false);
 		expect(branchUpdates()).toHaveLength(0);
 	}, 60_000);
@@ -1022,12 +1025,12 @@ describe("fixing a failed check", { tags: ["container"] }, () => {
 		await waitForPhase(8, "working");
 		await finishTask(8, "echo '{}' >package.json");
 		await waitForPhase(8, "waiting");
-		expect(comments(8).at(-1)).toContain("依存関係");
+		expect(prComments().at(-1)).toContain("Issue #8 に");
 		expect(pullRequests()).toHaveLength(1);
 
 		await label(8, { label: "allow-deps" });
 		await waitForPhase(8, "done");
-		expect(comments(8).at(-1)).toContain("修正を追加しました");
+		expect(prComments().at(-1)).toContain("修正を追加しました");
 		expect(pullRequests()).toHaveLength(1);
 		expect((await stored<IssueJob>(8, jobKey))?.fixAttempts).toBe(1);
 	}, 60_000);
@@ -1051,7 +1054,7 @@ describe("fixing a review", { tags: ["container"] }, () => {
 		await seedJob(28, jobFor(28, { branch: "test", lastCommit: "a".repeat(40) }));
 		expect(await startReview(28, 1)).toBe("started");
 		await waitForPhase(28, "working");
-		expect(comments(28).at(-1)).toContain("正しいかを確かめています");
+		expect(prComments().at(-1)).toContain("正しいかを確かめています");
 
 		await finishTask(28, "echo checked >check.txt", false, [], {
 			points: [
@@ -1067,13 +1070,13 @@ describe("fixing a review", { tags: ["container"] }, () => {
 				}),
 			{ timeout: 30_000, interval: 200 },
 		);
-		expect(comments(28).at(-1)).toContain("[正しい] 正しい指摘\n根拠: README の 1 行目");
-		expect(comments(28).at(-1)).toContain("[間違い] 間違った指摘");
+		expect(prComments().at(-1)).toContain("[正しい] 正しい指摘\n根拠: README の 1 行目");
+		expect(prComments().at(-1)).toContain("[間違い] 間違った指摘");
 		expect(branchUpdates()).toHaveLength(0);
 
 		await finishTask(28, "echo fixed >fixed.txt");
 		await waitForPhase(28, "done");
-		await vi.waitFor(() => expect(comments(28).at(-1)).toContain("修正を追加しました"));
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("修正を追加しました"));
 		expect(branchUpdates()).toHaveLength(1);
 		// The file that the check made is not published.
 		expect(blobContents.map((content) => atob(content))).toEqual(["fixed\n"]);
@@ -1102,7 +1105,7 @@ describe("fixing a review", { tags: ["container"] }, () => {
 		await vi.waitFor(async () =>
 			expect(await stored<IssueJob>(29, jobKey)).toMatchObject({ phase: "done", reviews: 0 }),
 		);
-		expect(comments(29)).toHaveLength(0);
+		expect(prComments()).toHaveLength(0);
 		expect(await isRunning(29)).toBe(false);
 	});
 });
@@ -1117,13 +1120,13 @@ describe("merging main", { tags: ["container"] }, () => {
 		mergeStatus = 409;
 		await moveMain(40);
 		await waitForTask(40, { kind: "merge", mergeFixes: 1, target: mainCommit });
-		expect(comments(40)).toEqual([expect.stringContaining("衝突を直しています")]);
+		expect(prComments()).toEqual([expect.stringContaining("衝突を直しています")]);
 
 		// The next push must not find another conflict.
 		mergeStatus = 204;
 		await finishTask(40, "git rev-parse MERGE_HEAD >resolved.txt");
 		await waitForPhase(40, "done");
-		await vi.waitFor(() => expect(comments(40).at(-1)).toContain("衝突を直しました"));
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("衝突を直しました"));
 		expect(commitParents).toEqual([[fixCommit, mainCommit]]);
 		expect(branchUpdates()).toHaveLength(1);
 		// Compared with main: what the pull request added, and the resolution. Only
@@ -1141,7 +1144,7 @@ describe("merging main", { tags: ["container"] }, () => {
 		await waitForTask(41, { kind: "merge" });
 		await finishTask(41, String.raw`printf '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n' >README`);
 		await waitForPhase(41, "done");
-		await vi.waitFor(() => expect(comments(41).at(-1)).toContain("conflict markers"));
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("conflict markers"));
 		expect(branchUpdates()).toHaveLength(0);
 	}, 60_000);
 
@@ -1153,7 +1156,7 @@ describe("merging main", { tags: ["container"] }, () => {
 		await waitForTask(43, { kind: "merge" });
 		await finishTask(43, "git merge --abort && echo more >more.txt");
 		await waitForPhase(43, "done");
-		await vi.waitFor(() => expect(comments(43).at(-1)).toContain("The merge was aborted"));
+		await vi.waitFor(() => expect(prComments().at(-1)).toContain("The merge was aborted"));
 		expect(branchUpdates()).toHaveLength(0);
 	}, 60_000);
 

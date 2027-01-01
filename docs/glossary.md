@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:56:15Z" }
 ---
 
 # 用語集
@@ -61,4 +61,4 @@ flowchart LR
 | `approved` | 承認された |
 | `publishing` | PR を作成している |
 | `merging` | 最新の `main` を PR に取り込んでいる |
-| `done` | Issue への報告に進んだ。成功と失敗の両方を含む |
+| `done` | Issue か PR への報告に進んだ。成功と失敗の両方を含む |

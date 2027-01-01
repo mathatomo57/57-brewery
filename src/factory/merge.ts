@@ -7,6 +7,7 @@ import {
 } from "../github/branches";
 import type { MergeResult } from "../github/branches";
 import type { IssueJob, IssueRequest } from "./issue-job";
+import { pullNumber } from "./issue-job";
 import { createToken, quote } from "./publish";
 
 // The branch that pull requests are merged into
@@ -25,8 +26,8 @@ export async function findFactoryBranches(env: Env, repository: string): Promise
 }
 
 export async function inspectBranch(env: Env, job: Job): Promise<BranchState> {
-	const { repository, branch, prUrl } = job;
-	const pull = /\/pull\/(\d+)$/.exec(prUrl ?? "")?.[1];
+	const { repository, branch } = job;
+	const pull = pullNumber(job);
 
 	if (pull === undefined) {
 		throw new Error("The job has no pull request");
@@ -34,7 +35,7 @@ export async function inspectBranch(env: Env, job: Job): Promise<BranchState> {
 
 	const token = await createToken(env, repository, { contents: "read", pull_requests: "read" });
 
-	if (!(await isPullRequestOpen(token, repository, Number(pull)))) {
+	if (!(await isPullRequestOpen(token, repository, pull))) {
 		return { state: "closed" };
 	}
 

@@ -166,7 +166,7 @@ function retryHint(kind: IssueJob["kind"]): string {
 		case "merge":
 			return "`main` が次に進んだときに、もう一度取り込みます。急ぐ場合は、手元で取り込んでください。";
 		default:
-			return "もう一度実行するには、`agent` ラベルを外してから付け直してください。";
+			return "もう一度実行するには、Issueの `agent` ラベルを外してから付け直してください。";
 	}
 }
 
@@ -184,36 +184,37 @@ export function deniedOperationsNote(denied: Array<DeniedOperation> | undefined)
 
 export const comments = {
 	started: "作業を始めました。終わったら、このIssueにコメントします。",
-	fixStarted: "検査の失敗を直しています。終わったら、このIssueにコメントします。",
-	reviewStarted: "レビューの指摘が正しいかを確かめています。終わったら、このIssueにコメントします。",
+	fixStarted: "検査の失敗を直しています。終わったら、このPRにコメントします。",
+	reviewStarted: "レビューの指摘が正しいかを確かめています。終わったら、このPRにコメントします。",
 	reviewConfirmed: (points: Array<ReviewPoint>) =>
 		`レビューの指摘を確かめました。正しい指摘を直します。\n\n${describePoints(points)}`,
-	reviewRejected: (url: string, points: Array<ReviewPoint>) =>
-		`レビューの指摘を確かめましたが、直すものはありませんでした: ${url}\n\n${describePoints(points)}`,
-	reviewLimit: (url: string) =>
-		`レビューへの対応は${maxReviews}回までのため、新しいレビューには対応していません。PRを確認してください: ${url}`,
-	reviewUnchanged: (url: string, result: string, denied?: Array<DeniedOperation>) =>
-		`レビューの指摘を直そうとしましたが、ファイルの変更はありませんでした: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	mergeStarted: "`main` との衝突を直しています。終わったら、このIssueにコメントします。",
-	mergeCommitted: (url: string, result: string, denied?: Array<DeniedOperation>) =>
-		`\`main\` を取り込み、衝突を直しました: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	mergeUnchanged: (url: string, result: string, denied?: Array<DeniedOperation>) =>
-		`衝突を直した結果、\`main\` との違いがなくなったため、PRには反映していません。PRを確認してください: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	mergeLimit: (url: string) =>
-		`\`main\` と衝突しましたが、自動で直すのは${maxMergeFixes}回までのため、取り込みをやめました。手元で取り込んでください: ${url}`,
-	mergeFailed: (url: string, reason: string) =>
-		`\`main\` をPRに取り込めませんでした: ${url}\n\n${quote(reason)}\n\n${retryHint("merge")}`,
+	reviewRejected: (points: Array<ReviewPoint>) =>
+		`レビューの指摘を確かめましたが、直すものはありませんでした。\n\n${describePoints(points)}`,
+	reviewLimit: () =>
+		`レビューへの対応は${maxReviews}回までのため、新しいレビューには対応していません。内容を確認してください。`,
+	reviewUnchanged: (result: string, denied?: Array<DeniedOperation>) =>
+		`レビューの指摘を直そうとしましたが、ファイルの変更はありませんでした。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	mergeStarted: "`main` との衝突を直しています。終わったら、このPRにコメントします。",
+	mergeCommitted: (result: string, denied?: Array<DeniedOperation>) =>
+		`\`main\` を取り込み、衝突を直しました。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	mergeUnchanged: (result: string, denied?: Array<DeniedOperation>) =>
+		`衝突を直した結果、\`main\` との違いがなくなったため、PRには反映していません。このPRが必要かを確認してください。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	mergeLimit: () =>
+		`\`main\` と衝突しましたが、自動で直すのは${maxMergeFixes}回までのため、取り込みをやめました。手元で取り込んでください。`,
+	mergeFailed: (reason: string) =>
+		`\`main\` をPRに取り込めませんでした。\n\n${quote(reason)}\n\n${retryHint("merge")}`,
 	opened: (url: string) => `PRを作成しました: ${url}`,
-	fixCommitted: (url: string, result: string, denied?: Array<DeniedOperation>) =>
-		`修正を追加しました: ${url}\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	couldNotFix: (url: string, result?: string, denied?: Array<DeniedOperation>) =>
-		`検査の失敗を自動では直せませんでした。PRを確認してください: ${url}${result === undefined ? "" : `\n\n${quote(result)}`}${deniedOperationsNote(denied)}`,
-	branchMoved: (url: string) =>
-		`PRに新しいコミットがあるため、修正をやめました: ${url}`,
+	fixCommitted: (result: string, denied?: Array<DeniedOperation>) =>
+		`修正を追加しました。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	couldNotFix: (result?: string, denied?: Array<DeniedOperation>) =>
+		`検査の失敗を自動では直せませんでした。${result === undefined ? "" : `\n\n${quote(result)}`}${deniedOperationsNote(denied)}`,
+	branchMoved: () =>
+		`PRに新しいコミットがあるため、修正をやめました。`,
 	noChanges: (result: string, denied?: Array<DeniedOperation>) =>
 		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint("create")}`,
-	needsApproval: (paths: Array<string>) =>
-		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。その場合は \`agent\` ラベルも付け直してください。`,
+	// Only a label on the issue counts, also when this is on the pull request.
+	needsApproval: ({ kind, issue }: Pick<IssueJob, "kind" | "issue">, paths: Array<string>) =>
+		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}\n\n問題がなければ、Issue #${issue} に \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。${kind === "create" ? "その場合は `agent` ラベルも付け直してください。" : ""}`,
 	changesLost: (kind: IssueJob["kind"]) =>
 		`保存した変更が見つからないため、GitHubに反映できませんでした。${retryHint(kind)}`,
 	approvalExpired: (kind: IssueJob["kind"]) =>
@@ -224,17 +225,36 @@ export const comments = {
 		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint(kind)}`,
 };
 
-export async function commentOnIssue(
+// Without `pull`, the comment goes on the issue.
+export type IssueComment = { text: string; pull?: number };
+
+export function pullNumber({ prUrl }: Pick<IssueJob, "prUrl">): number | undefined {
+	const number = /\/pull\/(\d+)$/.exec(prUrl ?? "")?.[1];
+	return number === undefined ? undefined : Number(number);
+}
+
+// The issue is for the request and the pull request made from it. Everything
+// after that is about the pull request, so it goes there.
+export function commentFor(job: IssueJob, text: string): IssueComment {
+	return { text, pull: job.kind === "create" ? undefined : pullNumber(job) };
+}
+
+export async function sendComment(
 	env: Env,
 	{ repository, issue }: Pick<IssueRequest, "repository" | "issue">,
-	body: string,
+	{ text, pull }: IssueComment,
 ): Promise<void> {
-	const token = await createToken(env, repository, { issues: "write" });
+	const token = await createToken(
+		env,
+		repository,
+		pull === undefined ? { issues: "write" } : { pull_requests: "write" },
+	);
 	await callGitHub(
 		token,
 		"POST",
-		`/repos/${repository}/issues/${issue}/comments`,
+		// GitHub uses the same path for issues and pull requests.
+		`/repos/${repository}/issues/${pull ?? issue}/comments`,
 		z.unknown(),
-		{ body },
+		{ body: text },
 	);
 }
