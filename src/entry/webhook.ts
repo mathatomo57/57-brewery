@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { findFactoryBranches, mainBranch } from "../factory/merge";
 import { findRepository } from "../github/repositories";
 
 const startLabel = "agent";
@@ -54,6 +55,12 @@ const ReviewEvent = z.object({
 	sender: z.object({ id: z.number(), type: z.string() }),
 });
 
+const PushEvent = z.object({
+	ref: z.string(),
+	deleted: z.boolean(),
+	repository: z.object({ full_name: z.string() }),
+});
+
 // Issue numbers repeat between repositories, so the name needs both. The API
 // does not accept "/" or "#" in a name, so it cannot reach these sandboxes.
 export function sandboxName(repository: string, issue: number | string): string {
@@ -103,6 +110,14 @@ function parseWorkflowRunEvent(payload: ArrayBuffer): z.infer<typeof WorkflowRun
 function parseReviewEvent(payload: ArrayBuffer): z.infer<typeof ReviewEvent> | undefined {
 	try {
 		return ReviewEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
+	} catch {
+		return undefined;
+	}
+}
+
+function parsePushEvent(payload: ArrayBuffer): z.infer<typeof PushEvent> | undefined {
+	try {
+		return PushEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
 	} catch {
 		return undefined;
 	}
@@ -201,6 +216,30 @@ export async function handleWebhook(
 			event.pull_request.head.ref,
 		);
 		return new Response(state, { status: 202 });
+	}
+
+	if (eventName === "push") {
+		const event = parsePushEvent(payload);
+		const repository = event && findRepository(env, event.repository.full_name);
+
+		if (!event || event.ref !== `refs/heads/${mainBranch}` || event.deleted || !repository) {
+			return new Response("Ignored");
+		}
+
+		const branches = await findFactoryBranches(env, repository);
+		await Promise.all(
+			branches.flatMap((branch) => {
+				const match = headBranch.exec(branch);
+				return match
+					? [
+							ctx.exports.AgentSandbox.getByName(sandboxName(repository, match[1])).mainMoved(
+								branch,
+							),
+						]
+					: [];
+			}),
+		);
+		return new Response("Recorded", { status: 202 });
 	}
 
 	const delivery = request.headers.get("x-github-delivery");

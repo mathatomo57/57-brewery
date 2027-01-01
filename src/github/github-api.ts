@@ -2,7 +2,15 @@ import { z } from "zod";
 
 const ErrorBody = z.object({ message: z.string() });
 
-export class GitHubError extends Error {}
+export class GitHubError extends Error {
+	constructor(
+		message: string,
+		// Undefined when the error is not about the status of a response
+		readonly status?: number,
+	) {
+		super(message);
+	}
+}
 
 export async function callGitHub<T>(
 	token: string,
@@ -30,6 +38,7 @@ export async function callGitHub<T>(
 		const error = ErrorBody.safeParse(json);
 		throw new GitHubError(
 			`GitHub responded with ${response.status} to ${method} ${path}: ${error.success ? error.data.message : "no message"}`,
+			response.status,
 		);
 	}
 

@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T06:50:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
 ---
 
 # 用語集
@@ -26,8 +26,9 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T06:50:00Z" }
 | 承認 | 依存関係のファイルを含む変更を PR にしてよいという、オーナーの許可 | `allow-deps` ラベル |
 | レビュー | オーナーか、一覧にあるボットが PR に付けたもの。正しいとは限らない | `ReviewReference` |
 | 指摘 | レビューに書かれた問題の 1 つ。正しい、間違い、判断できないのどれかに判定する | `ReviewPoint` |
+| 取り込み | 最新の `main` を PR のブランチにマージすること。衝突したときだけタスクを動かす | `inspectBranch`、`mergeMain` |
 | 進行役 | 実行の手順を順番に進める部分 | 判断は `decide`、保存と操作は `AgentSandbox`。[ADR 0005](adr/0005-workflows-orchestrator.md) で分離する |
-| 出来事 | 実行の進め方を変えるきっかけ。ラベル、検査の失敗、レビュー、アラーム、操作の結果 | `JobEvent` |
+| 出来事 | 実行の進め方を変えるきっかけ。ラベル、検査の失敗、レビュー、`main` への push、アラーム、操作の結果 | `JobEvent` |
 | モデル | 実行の進み方を Quint で書いたもの。起こり得る順番をすべて検査できる | `spec/issue-job.qnt` |
 | モデルの手順 | モデルから作った、動作と状態の並び。コードとの比較に使う | `spec/traces/` |
 | 操作 | 判断の結果として行うこと。clone、タスクの開始、PR の作成、コメントなど | `JobAction` |
@@ -59,4 +60,5 @@ flowchart LR
 | `waiting` | 承認を待っている |
 | `approved` | 承認された |
 | `publishing` | PR を作成している |
+| `merging` | 最新の `main` を PR に取り込んでいる |
 | `done` | Issue への報告に進んだ。成功と失敗の両方を含む |

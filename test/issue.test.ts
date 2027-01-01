@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { z } from "zod";
 import { sandboxName } from "../src/entry/webhook";
 import type { IssueJob } from "../src/factory/issue-job";
+import { startMergeScript } from "../src/factory/merge";
 import {
 	approvalDeadlineKey,
 	approvalKey,
@@ -25,6 +26,17 @@ const sent: Array<{ path: string; title: string; body: string }> = [];
 const blobContents: Array<string> = [];
 // While "hold", a request for a comment does not get a response.
 let commentRequests: "answer" | "hold" | "fail" = "answer";
+// What GitHub answers about the branch of the pull request and its merge with main
+let branchHead = "s";
+let mergeStatus: 201 | 204 | 409 = 204;
+let openBranches: Array<string> = [];
+// octocat/Hello-World has this commit on a branch that is not "test".
+const mainCommit = "b1b3f9723831141a31a1a7252a213e216ea76e56";
+const mergeCommit = "e".repeat(40);
+const commitParents: Array<Array<string>> = [];
+const publishedPaths: Array<string> = [];
+const TreePayload = z.object({ tree: z.array(z.object({ path: z.string() })) });
+const CommitPayload = z.object({ parents: z.array(z.string()) });
 
 type EventOptions = {
 	label?: string;
@@ -140,6 +152,11 @@ beforeEach(() => {
 	sent.length = 0;
 	blobContents.length = 0;
 	commentRequests = "answer";
+	branchHead = "s";
+	mergeStatus = 204;
+	openBranches = [];
+	commitParents.length = 0;
+	publishedPaths.length = 0;
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
 		const url = new URL(request.url);
@@ -188,6 +205,27 @@ beforeEach(() => {
 			]);
 		}
 
+		if (request.method === "GET" && url.pathname.endsWith("/pulls")) {
+			const repo = { full_name: "test-owner/test-repo" };
+			return Response.json(openBranches.map((ref) => ({ head: { ref, repo } })));
+		}
+
+		if (request.method === "GET" && url.pathname.includes("/git/ref/heads/")) {
+			const sha = url.pathname.endsWith("/main") ? mainCommit : branchHead;
+			return Response.json({ object: { sha } });
+		}
+
+		if (url.pathname.endsWith("/merges")) {
+			sent.push({ path: url.pathname, title: "", body: await request.text() });
+			const parents = [{ sha: branchHead }, { sha: mainCommit }];
+			return mergeStatus === 204
+				? new Response(null, { status: 204 })
+				: Response.json(
+						mergeStatus === 201 ? { sha: mergeCommit, parents } : { message: "Merge conflict" },
+						{ status: mergeStatus },
+					);
+		}
+
 		if (url.pathname.endsWith("/jobs")) {
 			return Response.json({
 				jobs: [{ id: 1, steps: [{ name: "Run lint", number: 7, conclusion: "failure" }] }],
@@ -207,6 +245,14 @@ beforeEach(() => {
 				blobContents.push(BlobPayload.parse(json).content);
 			}
 
+			if (url.pathname.endsWith("/git/trees")) {
+				publishedPaths.push(...TreePayload.parse(json).tree.map(({ path }) => path));
+			}
+
+			if (url.pathname.endsWith("/git/commits")) {
+				commitParents.push(CommitPayload.parse(json).parents);
+			}
+
 			if (url.pathname.endsWith("/comments")) {
 				while (commentRequests === "hold") {
 					await scheduler.wait(20);
@@ -223,6 +269,8 @@ beforeEach(() => {
 			token: "t",
 			sha: "s",
 			tree: { sha: "s" },
+			parents: [],
+			state: "open",
 			html_url: "https://github.com/test-owner/test-repo/pull/7",
 			number: 7,
 		});
@@ -357,7 +405,9 @@ function jobFor(
 }
 
 async function seedJob(issue: number, job: IssueJob): Promise<void> {
-	await runInDurableObject(sandboxFor(issue), (_instance, state) => state.storage.kv.put(jobKey, job));
+	await runInDurableObject(sandboxFor(issue), (_instance, state) =>
+		state.storage.kv.put(jobKey, job),
+	);
 }
 
 describe("workflow_run webhook filter", () => {
@@ -378,7 +428,10 @@ describe("workflow_run webhook filter", () => {
 	});
 
 	it("ignores a commit that the factory did not make last", { tags: ["container"] }, async () => {
-		await seedJob(931, jobFor(931, { branch: "agent/issue-931-aaaaaaaa", lastCommit: "a".repeat(40) }));
+		await seedJob(
+			931,
+			jobFor(931, { branch: "agent/issue-931-aaaaaaaa", lastCommit: "a".repeat(40) }),
+		);
 		const response = await workflowRun({
 			headBranch: "agent/issue-931-aaaaaaaa",
 			headSha: "b".repeat(40),
@@ -393,10 +446,81 @@ describe("workflow_run webhook filter", () => {
 			932,
 			jobFor(932, { branch: "agent/issue-932-aaaaaaaa", lastCommit: fixCommit, phase: "working" }),
 		);
-		const response = await workflowRun({ headBranch: "agent/issue-932-aaaaaaaa", headSha: fixCommit });
+		const response = await workflowRun({
+			headBranch: "agent/issue-932-aaaaaaaa",
+			headSha: fixCommit,
+		});
 		expect(response.status).toBe(202);
 		expect(await response.text()).toBe("recorded");
 	});
+});
+
+type PushOptions = { ref?: string; deleted?: boolean; repository?: string; key?: string };
+
+async function push(options: PushOptions = {}): Promise<Response> {
+	const payload = JSON.stringify({
+		ref: options.ref ?? "refs/heads/main",
+		deleted: options.deleted ?? false,
+		repository: { full_name: options.repository ?? "test-owner/test-repo" },
+	});
+	return deliver(payload, {
+		"x-github-event": "push",
+		"x-github-delivery": crypto.randomUUID(),
+		"x-hub-signature-256": await sign(payload, options.key),
+	});
+}
+
+const merges = () => sent.filter(({ path }) => path.endsWith("/merges"));
+
+describe("push webhook", () => {
+	it.each<[string, PushOptions]>([
+		["another branch", { ref: "refs/heads/other" }],
+		["a tag", { ref: "refs/tags/main" }],
+		["a deleted branch", { deleted: true }],
+		["another repository", { repository: "test-owner/other" }],
+	])("ignores %s", async (_description, options) => {
+		const response = await push(options);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("Ignored");
+	});
+
+	it("rejects a wrong signature", async () => {
+		expect((await push({ key: "wrong" })).status).toBe(401);
+	});
+
+	it(
+		"merges main into the pull requests of the factory only",
+		{ tags: ["container"] },
+		async () => {
+			const branch = "agent/issue-950-aaaaaaaa";
+			await seedJob(950, jobFor(950, { branch, lastCommit: fixCommit }));
+			await seedJob(
+				951,
+				jobFor(951, { branch: "agent/issue-951-aaaaaaaa", lastCommit: fixCommit }),
+			);
+			openBranches = [branch, "agent/issue-951-bbbbbbbb", "feature/by-a-person"];
+			branchHead = fixCommit;
+			mergeStatus = 201;
+
+			expect((await push()).status).toBe(202);
+			await vi.waitFor(async () =>
+				expect(await stored<IssueJob>(950, jobKey)).toMatchObject({
+					phase: "done",
+					lastCommit: mergeCommit,
+				}),
+			);
+			expect(merges().map(({ body }) => body)).toEqual([
+				JSON.stringify({
+					base: branch,
+					head: mainCommit,
+					commit_message: "Merge main for #950",
+				}),
+			]);
+			expect(comments(950)).toEqual([]);
+			expect(await isRunning(950)).toBe(false);
+			expect((await stored<IssueJob>(951, jobKey))?.lastCommit).toBe(fixCommit);
+		},
+	);
 });
 
 type ReviewOptions = {
@@ -769,7 +893,7 @@ describe("comments across a restart", { tags: ["container"] }, () => {
 	}, 20_000);
 
 	it.each([
-		{ issue: 25, path: "new.txt", phase: "done", text: "PRを作成しました" },
+		{ issue: 25, path: "new.txt", phase: "merging", text: "PRを作成しました" },
 		{ issue: 26, path: "package.json", phase: "waiting", text: "package.json" },
 	])("saves the comment and an alarm together with $phase", async ({ issue, path, phase, text }) => {
 		commentRequests = "hold";
@@ -820,7 +944,6 @@ function startFix(issue: number, runId: number, commit: string): Promise<EventRe
 const branchUpdates = () => sent.filter(({ path }) => path.endsWith("/git/refs/heads/test"));
 
 describe("fixing a failed check", { tags: ["container"] }, () => {
-
 	it("fixes a failure in the container and commits to the same branch", async () => {
 		await label(7);
 		await waitForPhase(7, "working");
@@ -922,7 +1045,6 @@ const startReview = (issue: number, id: number) =>
 		instance.startReview({ id, pull: 7 }, "test"),
 	);
 
-
 describe("fixing a review", { tags: ["container"] }, () => {
 	it("checks the points in one container and fixes the right ones in another", async () => {
 		// The head of the branch is a commit that the factory did not make.
@@ -983,4 +1105,86 @@ describe("fixing a review", { tags: ["container"] }, () => {
 		expect(comments(29)).toHaveLength(0);
 		expect(await isRunning(29)).toBe(false);
 	});
+});
+
+const moveMain = (issue: number) =>
+	runInDurableObject(sandboxFor(issue), (instance) => instance.mainMoved("test"));
+
+describe("merging main", { tags: ["container"] }, () => {
+	it("resolves a conflict and commits it with both parents", async () => {
+		await seedJob(40, jobFor(40, { branch: "test", lastCommit: fixCommit }));
+		branchHead = fixCommit;
+		mergeStatus = 409;
+		await moveMain(40);
+		await waitForTask(40, { kind: "merge", mergeFixes: 1, target: mainCommit });
+		expect(comments(40)).toEqual([expect.stringContaining("衝突を直しています")]);
+
+		// The next push must not find another conflict.
+		mergeStatus = 204;
+		await finishTask(40, "git rev-parse MERGE_HEAD >resolved.txt");
+		await waitForPhase(40, "done");
+		await vi.waitFor(() => expect(comments(40).at(-1)).toContain("衝突を直しました"));
+		expect(commitParents).toEqual([[fixCommit, mainCommit]]);
+		expect(branchUpdates()).toHaveLength(1);
+		// Compared with main: what the pull request added, and the resolution. Only
+		// main changed README, so a dependency file there would need no approval.
+		expect(publishedPaths.toSorted()).toEqual(["CONTRIBUTING.md", "resolved.txt"]);
+		expect(blobContents.map((content) => atob(content))).toContain(`${mainCommit}\n`);
+		expect(pullRequests()).toHaveLength(0);
+	}, 60_000);
+
+	it("does not commit when conflict markers are left", async () => {
+		await seedJob(41, jobFor(41, { branch: "test", lastCommit: fixCommit }));
+		branchHead = fixCommit;
+		mergeStatus = 409;
+		await moveMain(41);
+		await waitForTask(41, { kind: "merge" });
+		await finishTask(41, String.raw`printf '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n' >README`);
+		await waitForPhase(41, "done");
+		await vi.waitFor(() => expect(comments(41).at(-1)).toContain("conflict markers"));
+		expect(branchUpdates()).toHaveLength(0);
+	}, 60_000);
+
+	it("does not commit when the merge was aborted", async () => {
+		await seedJob(43, jobFor(43, { branch: "test", lastCommit: fixCommit }));
+		branchHead = fixCommit;
+		mergeStatus = 409;
+		await moveMain(43);
+		await waitForTask(43, { kind: "merge" });
+		await finishTask(43, "git merge --abort && echo more >more.txt");
+		await waitForPhase(43, "done");
+		await vi.waitFor(() => expect(comments(43).at(-1)).toContain("The merge was aborted"));
+		expect(branchUpdates()).toHaveLength(0);
+	}, 60_000);
+
+	it("leaves a conflict in the files and describes the side of main", async () => {
+		await seedJob(42, jobFor(42, { branch: "test", lastCommit: fixCommit }));
+		branchHead = fixCommit;
+		mergeStatus = 409;
+		await moveMain(42);
+		await waitForTask(42, { kind: "merge" });
+		const output = await runInDurableObject(sandboxFor(42), async (_instance, state) => {
+			const process = await state.container?.exec([
+				"/bin/sh",
+				"-c",
+				`set -e; mkdir /tmp/r; cd /tmp/r; git init -q -b main
+				commit() { git add -A; git -c user.name=a -c user.email=a@b commit -qm "$1"; }
+				echo base >"a b.txt"; echo base >other.txt; commit base
+				git checkout -q -b pr; echo pr >"a b.txt"; commit "on the pull request"
+				git checkout -q main; echo main >"a b.txt"; commit "on main"
+				echo more >other.txt; commit "another file"
+				target=$(git rev-parse HEAD); git checkout -q pr
+				sh -c "$1" merge "$target" | tr '\\0' '|'
+				cat "a b.txt"; git rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging`,
+				"test",
+				startMergeScript,
+			]);
+			return new TextDecoder().decode((await process?.output())?.stdout);
+		});
+		expect(output).toMatch(/^a b\.txt\|on main\n/);
+		expect(output).toContain("<<<<<<< HEAD\npr\n=======\nmain\n>>>>>>> ");
+		expect(output).not.toContain("another file");
+		expect(output).not.toContain("on the pull request");
+		expect(output).toContain("merging");
+	}, 60_000);
 });

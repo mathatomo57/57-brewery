@@ -1,6 +1,8 @@
 import type { CheckFailure, TaskStatus } from "../sandbox/sandbox";
-import { comments, maxFixAttempts, maxReviews } from "./issue-job";
+import type { MergeResult } from "../github/branches";
+import { comments, maxFixAttempts, maxMergeFixes, maxReviews } from "./issue-job";
 import type { IssueJob, IssueRequest, ReviewReference } from "./issue-job";
+import type { BranchState } from "./merge";
 import type { CommitResult, PublishResult } from "./publish";
 import { parseJudgment } from "./review";
 
@@ -22,6 +24,7 @@ export type JobEvent =
 	| { type: "work-requested"; request: IssueRequest; branch: string }
 	| { type: "check-failed"; failure: CheckFailure }
 	| { type: "review-submitted"; review: ReviewReference; branch: string }
+	| { type: "main-moved"; branch: string }
 	| { type: "approval-changed"; approved: boolean }
 	| { type: "alarm" }
 	// The results of actions
@@ -30,6 +33,8 @@ export type JobEvent =
 	| { type: "prepared"; prompt: string; commit: string | undefined; commentCount?: number }
 	| { type: "review-empty" }
 	| { type: "task-started" }
+	| { type: "branch-inspected"; branch: BranchState }
+	| { type: "main-merged"; result: MergeResult }
 	| { type: "task-ended"; status: TaskStatus }
 	| { type: "collected"; changes: "saved" | "none" | "lost" }
 	| { type: "published"; result: Exclude<PublishResult | CommitResult, { state: "refused" }> }
@@ -45,6 +50,8 @@ export type JobAction =
 	| { type: "check-task"; reportEnd: boolean }
 	| { type: "collect-changes" }
 	| { type: "publish" }
+	| { type: "inspect-branch" }
+	| { type: "merge-main"; target: string }
 	| { type: "stop-container" };
 
 export type Decision = {
@@ -67,6 +74,8 @@ export function decide(state: JobState, event: JobEvent, now: number): Decision 
 			return requestFix(state, event.failure, now);
 		case "review-submitted":
 			return requestReview(state, event.review, event.branch, now);
+		case "main-moved":
+			return requestMerge(state, event.branch, now);
 		case "approval-changed":
 			// The approval holds for one pull request. It can come before the work starts.
 			return event.approved && job?.phase === "waiting"
@@ -174,6 +183,19 @@ function requestReview(
 		: { state: { ...state, job: accepted }, actions: [] };
 }
 
+function requestMerge(state: JobState, branch: string, now: number): Decision {
+	const { job } = state;
+
+	if (job?.branch !== branch || job.lastCommit === undefined || job.mergeStopped) {
+		return ignore(state);
+	}
+
+	const waiting = { ...job, mergeWaiting: true };
+	return job.phase === "done"
+		? { state: { ...state, job: continueRun(waiting) }, alarm: now, actions: [] }
+		: { state: { ...state, job: waiting }, actions: [] };
+}
+
 function queueFix(job: IssueJob, failedRunId: number): IssueJob {
 	return {
 		...job,
@@ -201,21 +223,33 @@ function needsFix(job: IssueJob): boolean {
 }
 
 // What follows when a piece of work is over: a fix for checks that failed in the
-// meantime, then the next review
+// meantime, then the next review, then a merge of main
 function continueRun(job: IssueJob): IssueJob {
 	if (job.failedCheck && needsFix(job)) {
 		return queueFix(job, job.failedCheck.runId);
 	}
 
 	const [review, ...waitingReviews] = job.waitingReviews ?? [];
-	return review
+
+	if (review) {
+		return {
+			...job,
+			kind: "review-check",
+			phase: "queued",
+			review,
+			reviewedCommit: undefined,
+			waitingReviews,
+			failedCheck: undefined,
+		};
+	}
+
+	return job.mergeWaiting && job.lastCommit !== undefined
 		? {
 				...job,
-				kind: "review-check",
-				phase: "queued",
-				review,
-				reviewedCommit: undefined,
-				waitingReviews,
+				kind: "merge",
+				phase: "merging",
+				target: undefined,
+				mergeWaiting: false,
 				failedCheck: undefined,
 			}
 		: { ...job, phase: "done", failedCheck: undefined };
@@ -236,6 +270,9 @@ function wakeUp(state: JobState, now: number): Decision {
 				state: { ...state, job: { ...job, phase: "starting" } },
 				actions: [{ type: "prepare" }],
 			};
+		// This also starts an interrupted merge again.
+		case "merging":
+			return { state, actions: [{ type: "inspect-branch" }] };
 		case "approved":
 			return state.hasSavedChanges
 				? {
@@ -274,6 +311,8 @@ function continueJob(
 				| "prepared"
 				| "review-empty"
 				| "task-started"
+				| "branch-inspected"
+				| "main-merged"
 				| "task-ended"
 				| "collected"
 				| "published"
@@ -290,6 +329,20 @@ function continueJob(
 	if (event.type === "review-empty" && job.phase === "starting") {
 		const next = continueRun({ ...job, reviews: (job.reviews ?? 1) - 1 });
 		return { state: { ...state, job: next }, alarm: now, actions: [] };
+	}
+
+	if (job.phase === "merging" && job.kind === "merge") {
+		if (event.type === "branch-inspected") {
+			return mergeInspected(state, job, event.branch, now);
+		}
+
+		if (event.type === "main-merged") {
+			return endMerge(state, job, event.result, now);
+		}
+
+		if (event.type === "operation-failed") {
+			return endMerging(state, job, now, comments.mergeFailed(job.prUrl ?? "", event.error));
+		}
 	}
 
 	if (event.type === "task-started" && job.phase === "starting") {
@@ -336,16 +389,100 @@ function startTask(
 	// Someone can push to the pull request after its checks failed, or after the
 	// points of a review were checked.
 	if (
-		(job.kind === "fix" && commit !== job.lastCommit) ||
+		((job.kind === "fix" || job.kind === "merge") && commit !== job.lastCommit) ||
 		(job.kind === "review-fix" && commit !== job.reviewedCommit)
 	) {
 		const moved = { ...job, failedCheck: undefined };
 		return end(state, moved, comments.branchMoved(job.prUrl ?? ""), now);
 	}
 
-	const next =
-		job.kind === "review-check" ? { ...job, reviewedCommit: commit, commentCount } : job;
+	const next = job.kind === "review-check" ? { ...job, reviewedCommit: commit, commentCount } : job;
 	return { state: { ...state, job: next }, actions: [{ type: "start-task", prompt }] };
+}
+
+function mergeInspected(
+	state: JobState,
+	job: IssueJob & { kind: "merge" },
+	branch: BranchState,
+	now: number,
+): Decision {
+	if (branch.state === "closed") {
+		return endMerging(state, { ...job, failedCheck: undefined }, now);
+	}
+
+	const { head, parents, main } = branch;
+
+	if (head === job.lastCommit) {
+		return {
+			state: { ...state, job: { ...job, target: main } },
+			actions: [{ type: "merge-main", target: main }],
+		};
+	}
+
+	// GitHub made the merge, but a restart came before it was recorded.
+	const isOwnMerge =
+		job.target !== undefined &&
+		parents.length === 2 &&
+		parents[0] === job.lastCommit &&
+		parents[1] === job.target;
+	// Otherwise a person added a commit, and the branch stays as it is.
+	return endMerging(
+		state,
+		isOwnMerge ? { ...job, lastCommit: head } : { ...job, failedCheck: undefined },
+		now,
+	);
+}
+
+function endMerge(
+	state: JobState,
+	job: IssueJob & { kind: "merge" },
+	result: MergeResult,
+	now: number,
+): Decision {
+	switch (result.state) {
+		case "up-to-date":
+			return endMerging(state, job, now);
+		case "merged":
+			// GitHub cannot be told which head to merge into. If a person pushed just
+			// before, the merge is on top of that commit and counts as theirs.
+			return endMerging(
+				state,
+				result.parents[0] === job.lastCommit ? { ...job, lastCommit: result.commit } : job,
+				now,
+			);
+		case "conflict": {
+			const mergeFixes = job.mergeFixes ?? 0;
+
+			if (mergeFixes >= maxMergeFixes) {
+				const stopped = { ...job, mergeWaiting: false, mergeStopped: true };
+				return endMerging(state, stopped, now, comments.mergeLimit(job.prUrl ?? ""));
+			}
+
+			return {
+				state: {
+					...state,
+					// Counted before the task starts, like fixAttempts
+					job: { ...job, phase: "queued", mergeFixes: mergeFixes + 1 },
+				},
+				alarm: now,
+				actions: [],
+			};
+		}
+	}
+}
+
+// Without a text, the person does not need to know about it. An approval is
+// kept, because it can be for the next work.
+function endMerging(state: JobState, job: IssueJob, now: number, text?: string): Decision {
+	return {
+		state: {
+			...state,
+			job: continueRun(job),
+			pendingComment: text ?? state.pendingComment,
+		},
+		alarm: now,
+		actions: text === undefined ? [] : [{ type: "send-pending-comment" }],
+	};
 }
 
 function endTask(state: JobState, job: IssueJob, status: TaskStatus, now: number): Decision {
@@ -375,7 +512,12 @@ function endReviewCheck(
 	const points = parseJudgment(output, job.commentCount ?? 0);
 
 	if (!points) {
-		return end(state, job, comments.failed(job.kind, "The check of the review had no verdicts"), now);
+		return end(
+			state,
+			job,
+			comments.failed(job.kind, "The check of the review had no verdicts"),
+			now,
+		);
 	}
 
 	const confirmed = points.filter(({ verdict }) => verdict === "valid");
@@ -431,18 +573,26 @@ function endPublishing(
 		case "opened":
 			return end(
 				state,
-				{ ...job, prUrl: published.url, lastCommit: published.commit },
+				{ ...recordCommit(job, published.commit), prUrl: published.url },
 				comments.opened(published.url),
 				now,
 			);
 		case "committed":
 			return end(
 				state,
-				{ ...job, lastCommit: published.commit },
-				comments.fixCommitted(prUrl, result, deniedOperations),
+				recordCommit(job, published.commit),
+				job.kind === "merge"
+					? comments.mergeCommitted(prUrl, result, deniedOperations)
+					: comments.fixCommitted(prUrl, result, deniedOperations),
 				now,
 			);
 	}
+}
+
+// main can have moved before the pull request existed, or while the newest
+// commit was from a person.
+function recordCommit(job: IssueJob, commit: string): IssueJob {
+	return { ...job, lastCommit: commit, mergeWaiting: !job.mergeStopped };
 }
 
 function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decision {
@@ -453,6 +603,8 @@ function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decisio
 			return end(state, job, comments.couldNotFix(prUrl, result, deniedOperations), now);
 		case "review-fix":
 			return end(state, job, comments.reviewUnchanged(prUrl, result, deniedOperations), now);
+		case "merge":
+			return end(state, job, comments.mergeUnchanged(prUrl, result, deniedOperations), now);
 		default:
 			return end(state, job, comments.noChanges(result, deniedOperations), now);
 	}

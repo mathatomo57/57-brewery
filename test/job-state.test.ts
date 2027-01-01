@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { MergeResult } from "../src/github/branches";
 import { comments } from "../src/factory/issue-job";
 import type { IssueJob } from "../src/factory/issue-job";
 import { decide } from "../src/factory/job-state";
@@ -21,6 +22,7 @@ const phases = [
 	"waiting",
 	"approved",
 	"publishing",
+	"merging",
 	"done",
 ] as const;
 
@@ -286,7 +288,8 @@ describe("ending a job", () => {
 		const event: JobEvent = { type: "published", result: { state: "committed", commit: "b" } };
 		const decision = decide(state, event, now);
 		expect(decision.state).toMatchObject({
-			job: { phase: "done", lastCommit: "b" },
+			// main can have moved in the meantime.
+			job: { phase: "merging", kind: "merge", lastCommit: "b" },
 			approved: false,
 			hasSavedChanges: false,
 		});
@@ -325,7 +328,7 @@ describe("a failed check during other work", () => {
 	});
 
 	it.each([
-		["the work made a new commit", { failedCheck: failed }, "b"],
+		["the work made a new commit", { failedCheck: failed, mergeStopped: true }, "b"],
 		["the limit of fixes is reached", { failedCheck: failed, fixAttempts: 2 }, undefined],
 	])("is not fixed when %s", (_description, changes, commit) => {
 		const event: JobEvent = commit
@@ -351,7 +354,6 @@ const checking = (changes: Partial<IssueJob> = {}): JobState =>
 			reviews: 1,
 		},
 	});
-
 
 describe("a review", () => {
 	it("is checked at once when no work runs, and only once", () => {
@@ -441,5 +443,140 @@ describe("a review", () => {
 		expect(decide(starting, prepared("b"), now).state.pendingComment).toBe(
 			comments.branchMoved(url),
 		);
+	});
+});
+
+const inspected = (head: string, parents: Array<string> = []): JobEvent => ({
+	type: "branch-inspected",
+	branch: { state: "open", head, parents, main: "m" },
+});
+const merged = (result: MergeResult): JobEvent => ({ type: "main-merged", result });
+
+describe("merging main", () => {
+	const branch = "agent/issue-1-aaaaaaaa";
+	const moved: JobEvent = { type: "main-moved", branch };
+	const merging = (changes: Partial<Extract<IssueJob, { kind: "merge" }>> = {}): JobState =>
+		stateIn("merging", {
+			job: { ...jobIn("merging"), target: undefined, mergeWaiting: false, ...changes, kind: "merge" },
+		});
+
+	it("starts when the job is done, and waits for other work", () => {
+		const done = decide(stateIn("done"), moved, now);
+		expect(done.state.job).toMatchObject({ phase: "merging", kind: "merge", mergeWaiting: false });
+		expect(done.alarm).toBe(now);
+
+		const working = decide(stateIn("working"), moved, now);
+		expect(working.state.job).toMatchObject({ phase: "working", kind: "fix", mergeWaiting: true });
+		expect(working.alarm).toBeUndefined();
+	});
+
+	it.each<[string, JobState, string]>([
+		["another branch", stateIn("done"), "agent/issue-1-cccccccc"],
+		["no job", emptyState, branch],
+		[
+			"no commit yet",
+			stateIn("working", { job: jobIn("working", { lastCommit: undefined }) }),
+			branch,
+		],
+		["too many conflicts", stateIn("done", { job: jobIn("done", { mergeStopped: true }) }), branch],
+	])("is ignored with %s", (_description, state, name) => {
+		expect(decide(state, { type: "main-moved", branch: name }, now)).toEqual({
+			state,
+			actions: [],
+		});
+	});
+
+	it("saves the commit on main before it asks GitHub to merge", () => {
+		const { state, actions } = decide(merging(), inspected("a"), now);
+		expect(state.job).toMatchObject({ phase: "merging", target: "m" });
+		expect(actions).toEqual([{ type: "merge-main", target: "m" }]);
+	});
+
+	it("records a merge without a comment", () => {
+		const event = merged({ state: "merged", commit: "b", parents: ["a", "m"] });
+		const { state, actions } = decide(merging({ target: "m" }), event, now);
+		expect(state.job).toMatchObject({ phase: "done", lastCommit: "b" });
+		expect(state.job?.mergeFixes ?? 0).toBe(0);
+		expect(state.pendingComment).toBeUndefined();
+		expect(actions).toEqual([]);
+	});
+
+	it("does not record a merge on top of a commit from a person", () => {
+		const event = merged({ state: "merged", commit: "b", parents: ["person", "m"] });
+		const { state } = decide(merging({ target: "m" }), event, now);
+		expect(state.job).toMatchObject({ phase: "done", lastCommit: "a" });
+	});
+
+	it("does nothing when the branch already has main", () => {
+		const { state, actions } = decide(
+			merging({ target: "m" }),
+			merged({ state: "up-to-date" }),
+			now,
+		);
+		expect(state.job).toMatchObject({ phase: "done", lastCommit: "a" });
+		expect(actions).toEqual([]);
+	});
+
+	it.each<[string, JobEvent]>([
+		["a commit from a person", inspected("person", ["a"])],
+		["a merge of another commit", inspected("person", ["a", "other"])],
+		["a merge the other way around", inspected("person", ["m", "a"])],
+		["a closed pull request", { type: "branch-inspected", branch: { state: "closed" } }],
+	])("leaves the branch as it is with %s", (_description, event) => {
+		const { state, actions } = decide(merging({ target: "m" }), event, now);
+		expect(state.job).toMatchObject({ phase: "done", lastCommit: "a" });
+		expect(state.pendingComment).toBeUndefined();
+		expect(actions).toEqual([]);
+	});
+
+	it("records its own merge after a restart", () => {
+		const interrupted = merging({ target: "m" });
+		expect(typesOf(decide(interrupted, { type: "alarm" }, now).actions)).toEqual([
+			"inspect-branch",
+		]);
+		const { state, actions } = decide(interrupted, inspected("b", ["a", "m"]), now);
+		expect(state.job).toMatchObject({ phase: "done", lastCommit: "b" });
+		expect(actions).toEqual([]);
+	});
+
+	it("counts a conflict before Claude Code starts", () => {
+		const { state, alarm, actions } = decide(
+			merging({ target: "m", fixAttempts: 2 }),
+			merged({ state: "conflict" }),
+			now,
+		);
+		expect(state.job).toMatchObject({ phase: "queued", kind: "merge", mergeFixes: 1, target: "m" });
+		expect(state.job?.fixAttempts).toBe(2);
+		expect(alarm).toBe(now);
+		expect(actions).toEqual([]);
+	});
+
+	it("does not start Claude Code for a fourth conflict", () => {
+		const conflict = merged({ state: "conflict" });
+		const { state } = decide(merging({ target: "m", mergeFixes: 3 }), conflict, now);
+		expect(state.job).toMatchObject({ phase: "done", mergeFixes: 3, mergeStopped: true });
+		expect(state.pendingComment).toBe(comments.mergeLimit(url));
+		expect(decide(state, moved, now).actions).toEqual([]);
+		expect(decide(state, moved, now).state.job?.phase).toBe("done");
+	});
+
+	it("fixes a failed check only after the merge", () => {
+		const during = decide(merging({ target: "m" }), checkFailed, now);
+		expect(during.state.job?.phase).toBe("merging");
+		expect(during.actions).toEqual([]);
+
+		const unchanged = decide(during.state, merged({ state: "up-to-date" }), now);
+		expect(unchanged.state.job).toMatchObject({ phase: "queued", kind: "fix" });
+
+		// The failure is about the commit before the merge.
+		const event = merged({ state: "merged", commit: "b", parents: ["a", "m"] });
+		expect(decide(during.state, event, now).state.job?.phase).toBe("done");
+	});
+
+	it("tells the person when GitHub fails", () => {
+		const event: JobEvent = { type: "operation-failed", error: "GitHub: 500" };
+		const { state } = decide(merging({ target: "m" }), event, now);
+		expect(state.job?.phase).toBe("done");
+		expect(state.pendingComment).toBe(comments.mergeFailed(url, "GitHub: 500"));
 	});
 });

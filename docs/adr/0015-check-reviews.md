@@ -6,7 +6,7 @@ tags: [cost, github, security]
 status: stable
 x-ai-factory-decided: "2027-01-01"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T06:50:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T07:31:39Z" }
 sources:
   - id: reviews-api
     resource: https://docs.github.com/en/rest/pulls/reviews
@@ -51,7 +51,7 @@ PR にはオーナーのほかに CodeRabbit や Codex もレビューを付け�
 
 ### 上限
 
-レビューは 1 回の実行につき 2 回まで受け付けます。直すタスクを始めるときに、[自動修正](0009-fix-failed-checks.md)の回数を 0 に戻します。上限を超えたことは、1 回の実行につき 1 度だけ Issue にコメントします。タスクは 1 回の実行につき最大 11 回です。
+レビューは 1 回の実行につき 2 回まで受け付けます。直すタスクを始めるときに、[自動修正](0009-fix-failed-checks.md)の回数を 0 に戻します。上限を超えたことは、1 回の実行につき 1 度だけ Issue にコメントします。タスクは、[衝突の修正](0016-merge-main.md)を含めて 1 回の実行につき最大 14 回です。
 
 ## 結果
 
