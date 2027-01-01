@@ -6,7 +6,7 @@ tags: [architecture, cost]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: partial
-generated: { by: claude-code/claude-sonnet-5, at: "2026-12-31T00:00:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:43:53Z" }
 sources:
   - id: workflows
     resource: https://developers.cloudflare.com/workflows/
@@ -49,4 +49,4 @@ R2 は採用しません。Durable Object のストレージは 1 件につき 8
 - 承認を待つあいだコンテナの費用がかからず、変更も消えない
 - 同じ手順が 2 回動く可能性がある。PR やコメントを二重に作らない工夫は引き続き必要になる
 - スナップショットはベータ版で、正式版の料金は決まっていない。Dockerfile を変えると復元できない。そのため、なくても clone から始められるように作る
-- 実装したのは変更を Durable Object のストレージに保存し、承認を待つあいだコンテナを止める部分だけ。進行役を Workflows に移す作業はまだ行っていない
+- 実装したのは変更を Durable Object のストレージに保存し、承認を待つあいだコンテナを止める部分だけ。進行役を Workflows に移す作業はまだ行っていない。進め方の判断は [0013](0013-job-decisions.md) で関数に分けた

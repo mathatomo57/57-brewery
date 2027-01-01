@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:43:53Z" }
 ---
 
 # 用語集
@@ -24,7 +24,9 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:20:27Z" }
 | チェックアウト | clone したリポジトリ、ブランチ、コミットの記録。変更を比べる基準になる | `Checkout` |
 | 変更 | チェックアウトのコミットと比べて、追加、編集、削除されたファイル | `ChangedFile` |
 | 承認 | 依存関係のファイルを含む変更を PR にしてよいという、オーナーの許可 | `allow-deps` ラベル |
-| 進行役 | 実行の手順を順番に進める部分 | 現在は `AgentSandbox` の中。[ADR 0005](adr/0005-workflows-orchestrator.md) で分離する |
+| 進行役 | 実行の手順を順番に進める部分 | 判断は `decide`、保存と操作は `AgentSandbox`。[ADR 0005](adr/0005-workflows-orchestrator.md) で分離する |
+| 出来事 | 実行の進め方を変えるきっかけ。ラベル、検査の失敗、アラーム、操作の結果 | `JobEvent` |
+| 操作 | 判断の結果として行うこと。clone、タスクの開始、PR の作成、コメントなど | `JobAction` |
 | 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分。タスクが動いている間は `github.com` への通信も止める | `Outbound` |
 
 ## 関係
