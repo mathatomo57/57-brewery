@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { findFactoryBranches, mainBranch } from "../factory/merge";
+import { sandboxName } from "../factory/issue-job";
 import { factoryLabel } from "../factory/publish";
 import { findRepository } from "../github/repositories";
 
 const startLabel = factoryLabel;
 const approvalLabel = "allow-deps";
+const scheduleLabel = "57-brewer:schedule";
 const maxPayloadBytes = 1024 * 1024;
 const checkWorkflowPath = ".github/workflows/check.yml";
 const headBranch = /^agent\/issue-(\d+)-[0-9a-f]{8}$/;
@@ -22,6 +24,13 @@ const LabelEvent = z.object({
 	}),
 	repository: z.object({ full_name: z.string() }),
 	sender: z.object({ id: z.number(), type: z.string() }),
+});
+
+// After these, the issue cannot be a schedule any more.
+const IssueEndEvent = z.object({
+	action: z.enum(["closed", "deleted", "transferred"]),
+	issue: z.object({ number: z.number().int().positive() }),
+	repository: z.object({ full_name: z.string() }),
 });
 
 // The sender of this event is the App, not a user, so the owner is not checked.
@@ -62,12 +71,6 @@ const PushEvent = z.object({
 	repository: z.object({ full_name: z.string() }),
 });
 
-// Issue numbers repeat between repositories, so the name needs both. The API
-// does not accept "/" or "#" in a name, so it cannot reach these sandboxes.
-export function sandboxName(repository: string, issue: number | string): string {
-	return `${repository.toLowerCase()}#${issue}`;
-}
-
 async function hasValidSignature(
 	payload: ArrayBuffer,
 	signature: string | null,
@@ -95,6 +98,14 @@ async function hasValidSignature(
 function parseLabelEvent(payload: ArrayBuffer): z.infer<typeof LabelEvent> | undefined {
 	try {
 		return LabelEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
+	} catch {
+		return undefined;
+	}
+}
+
+function parseIssueEndEvent(payload: ArrayBuffer): z.infer<typeof IssueEndEvent> | undefined {
+	try {
+		return IssueEndEvent.safeParse(JSON.parse(new TextDecoder().decode(payload))).data;
 	} catch {
 		return undefined;
 	}
@@ -243,42 +254,75 @@ export async function handleWebhook(
 		return new Response("Recorded", { status: 202 });
 	}
 
+	const ended = eventName === "issues" ? parseIssueEndEvent(payload) : undefined;
+
+	// Stopping a schedule is safe, so it does not matter who did it.
+	if (ended) {
+		const name = findRepository(env, ended.repository.full_name);
+
+		if (!name) {
+			return new Response("Ignored");
+		}
+
+		await ctx.exports.Schedule.getByName(sandboxName(name, ended.issue.number)).cancel();
+		return new Response("Recorded", { status: 202 });
+	}
+
 	const delivery = request.headers.get("x-github-delivery");
 	const event = eventName === "issues" ? parseLabelEvent(payload) : undefined;
 	const repository = event && findRepository(env, event.repository.full_name);
 
-	// The text of the issue becomes the prompt, so the owner must have both
-	// written the issue and added the label. Anyone can open an issue in a public
-	// repository. The app is also installed on other repositories.
+	if (!event || !delivery || !repository || event.issue.pull_request) {
+		return new Response("Ignored");
+	}
+
+	const { action, issue, label, sender } = event;
+	const name = sandboxName(repository, issue.number);
+
+	if (label.name === scheduleLabel && action === "unlabeled") {
+		await ctx.exports.Schedule.getByName(name).cancel();
+		return new Response("Recorded", { status: 202 });
+	}
+
+	// The app is also installed on other repositories, and anyone can open an
+	// issue in a public one, so only labels from the owner count.
 	if (
-		!event ||
-		!delivery ||
-		event.sender.type !== "User" ||
-		String(event.sender.id) !== env.GITHUB_OWNER_ID ||
-		String(event.issue.user?.id) !== env.GITHUB_OWNER_ID ||
-		!repository ||
-		event.issue.state !== "open" ||
-		event.issue.pull_request
+		sender.type !== "User" ||
+		String(sender.id) !== env.GITHUB_OWNER_ID ||
+		issue.state !== "open"
 	) {
 		return new Response("Ignored");
 	}
 
-	const { action, issue, label } = event;
-	const sandbox = ctx.exports.AgentSandbox.getByName(sandboxName(repository, issue.number));
+	// The text of the issue becomes the prompt, so the owner must also have
+	// written it. For an issue that a schedule created, the text comes from the
+	// schedule instead.
+	const sandbox = ctx.exports.AgentSandbox.getByName(name);
+	const content = { repository, issue: issue.number, title: issue.title, body: issue.body ?? "" };
+	const isOwnIssue = String(issue.user?.id) === env.GITHUB_OWNER_ID;
+
+	if (label.name === scheduleLabel && isOwnIssue) {
+		await ctx.exports.Schedule.getByName(name).register(content);
+		return new Response("Recorded", { status: 202 });
+	}
+
+	if (label.name !== approvalLabel && label.name !== startLabel) {
+		return new Response("Ignored");
+	}
+
+	const work = isOwnIssue ? content : await sandbox.readScheduledRequest();
+
+	if (!work) {
+		return new Response("Ignored");
+	}
 
 	if (label.name === approvalLabel) {
 		await sandbox.approveDependencies(action === "labeled");
 		return new Response("Recorded", { status: 202 });
 	}
 
-	if (label.name === startLabel && action === "labeled") {
-		const state = await sandbox.startIssue({
-			repository,
-			issue: issue.number,
-			title: issue.title,
-			body: issue.body ?? "",
-			delivery,
-		});
+	if (action === "labeled") {
+		const state = await sandbox.startIssue({ ...work, delivery });
 		return new Response(state, { status: 202 });
 	}
 

@@ -45,6 +45,7 @@ export default defineConfig(({ mode }) => ({
         storage: "sqlite",
         container: agentSandbox,
       }),
+      Schedule: exports.durableObject({ storage: "sqlite" }),
     },
   },
   containers: [agentSandbox],

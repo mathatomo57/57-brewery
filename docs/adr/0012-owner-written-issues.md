@@ -6,7 +6,7 @@ tags: [security, github]
 status: stable
 x-ai-factory-decided: "2026-12-31"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:01:02Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 ---
 
 # 0012 オーナーが書いた Issue だけで作業を始める
@@ -27,3 +27,4 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:01:02Z" }
 - Issue を編集できる権限を持つ人は、オーナーの Issue の本文を変えられる。リポジトリの書き込み権限は、信頼できる人にだけ渡す
 - 作業に使うのはラベルを付けた時点の本文で、あとから編集しても反映されない
 - Issue のコメントは、これまでどおり指示に使わない
+- オーナーが登録した予定から作った Issue は例外とする（[ADR 0020](0020-schedule.md)）

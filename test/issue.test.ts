@@ -2,10 +2,13 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { sandboxName } from "../src/entry/webhook";
+import { sandboxName } from "../src/factory/issue-job";
 import type { IssueComment, IssueJob } from "../src/factory/issue-job";
 import { startMergeScript } from "../src/factory/merge";
+import { scheduleKey } from "../src/factory/schedule";
+import type { StoredSchedule } from "../src/factory/schedule";
 import {
+	AgentSandbox,
 	approvalDeadlineKey,
 	approvalKey,
 	jobKey,
@@ -48,6 +51,7 @@ type EventOptions = {
 	pullRequest?: boolean;
 	event?: string;
 	delivery?: string;
+	body?: string;
 };
 
 function payloadFor(issue: number, options: EventOptions): string {
@@ -57,7 +61,7 @@ function payloadFor(issue: number, options: EventOptions): string {
 		issue: {
 			number: issue,
 			title: "挨拶を追加する",
-			body: "日本語の本文 🎉",
+			body: options.body ?? "日本語の本文 🎉",
 			state: options.state ?? "open",
 			user: options.author === undefined ? { id: 1001 } : options.author,
 			...(options.pullRequest ? { pull_request: {} } : null),
@@ -344,6 +348,63 @@ describe("webhook filter", { tags: ["container"] }, () => {
 		expect(await stored(911, approvalKey)).toBe(true);
 		await label(911, { label: "allow-deps", action: "unlabeled" });
 		expect(await stored(911, approvalKey)).toBeUndefined();
+	});
+});
+
+const storedSchedule = (issue: number) =>
+	runInDurableObject(
+		exports.Schedule.getByName(sandboxName("test-owner/test-repo", issue)),
+		(_instance, state) => state.storage.kv.get<StoredSchedule>(scheduleKey),
+	);
+
+describe("webhook for schedules", { tags: ["container"] }, () => {
+	const body =
+		"### 頻度\n\n毎日\n\n### 時刻\n\n9:00\n\n### 頼みたいこと\n\n文書を直してください。";
+	const scheduleLabel = "57-brewer:schedule";
+	it.each<[string, EventOptions]>([
+		["an issue from another person", { author: { id: 1002 } }],
+		["a label from another person", { sender: { id: 1002, type: "User" } }],
+		["a label from a bot", { sender: { id: 1001, type: "Bot" } }],
+		["another repository", { repository: "test-owner/other" }],
+		["a closed issue", { state: "closed" }],
+	])("ignores %s", async (_description, options) => {
+		const response = await label(920, { label: scheduleLabel, body, ...options });
+		expect(await response.text()).toBe("Ignored");
+		expect(await storedSchedule(920)).toBeUndefined();
+	});
+
+	it.each<[string, EventOptions]>([
+		["the label is removed", { label: scheduleLabel, action: "unlabeled" }],
+		["the issue is closed", { action: "closed", state: "closed" }],
+		["the issue is deleted", { action: "deleted" }],
+	])("registers a schedule and stops when %s", async (_description, options) => {
+		expect((await label(921, { label: scheduleLabel, body })).status).toBe(202);
+		expect((await storedSchedule(921))?.request.task).toBe("文書を直してください。");
+		// Anyone who can do this may stop it.
+		await label(921, { sender: { id: 1002, type: "User" }, ...options });
+		expect(await storedSchedule(921)).toBeUndefined();
+	});
+
+	it("accepts labels from the owner on an issue that a schedule created", async () => {
+		const author = { id: 9999 };
+		const job = jobFor(922, { branch: "agent/issue-922-abcdef12", lastCommit: fixCommit });
+		await seedJob(922, { ...job, scheduled: true });
+		await label(922, { label: "allow-deps", author, sender: { id: 1002, type: "User" } });
+		expect(await stored(922, approvalKey)).toBeUndefined();
+		await label(922, { label: "allow-deps", author });
+		expect(await stored(922, approvalKey)).toBe(true);
+
+		// The text of the event is different, because anyone could have edited it.
+		const startIssue = vi.spyOn(AgentSandbox.prototype, "startIssue").mockResolvedValue("started");
+		await label(922, { author, delivery: "again" });
+		expect(startIssue).toHaveBeenCalledExactlyOnceWith({
+			repository: "test-owner/test-repo",
+			issue: 922,
+			title: "タイトル",
+			body: "本文",
+			delivery: "again",
+			scheduled: true,
+		});
 	});
 });
 

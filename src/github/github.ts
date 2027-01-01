@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { ChangedFile } from "../sandbox/changes";
-import { callGitHub } from "./github-api";
+import { callGitHub, GitHubError } from "./github-api";
 
 const GitObject = z.object({ sha: z.string() });
 const Commit = z.object({ tree: GitObject });
 const PullRequest = z.object({ html_url: z.string(), number: z.number() });
+const Issue = z.object({ number: z.number(), state: z.string() });
 
 export async function addLabel(
 	token: string,
@@ -15,6 +16,35 @@ export async function addLabel(
 	await call(token, repository, "POST", `/issues/${number}/labels`, z.unknown(), {
 		labels: [label],
 	});
+}
+
+export async function createIssue(
+	token: string,
+	repository: string,
+	issue: { title: string; body: string; labels: Array<string> },
+): Promise<number> {
+	return (await call(token, repository, "POST", "/issues", Issue, issue)).number;
+}
+
+export async function isIssueOpen(
+	token: string,
+	repository: string,
+	number: number,
+): Promise<boolean> {
+	try {
+		return (await call(token, repository, "GET", `/issues/${number}`, Issue)).state === "open";
+	} catch (error) {
+		// The issue has been deleted.
+		if (error instanceof GitHubError && [404, 410].includes(error.status ?? 0)) {
+			return false;
+		}
+
+		throw error;
+	}
+}
+
+export async function closeIssue(token: string, repository: string, number: number): Promise<void> {
+	await call(token, repository, "PATCH", `/issues/${number}`, z.unknown(), { state: "closed" });
 }
 
 export type CommitOptions = {

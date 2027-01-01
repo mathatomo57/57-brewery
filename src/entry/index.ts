@@ -5,6 +5,7 @@ import { openPullRequest } from "../factory/publish";
 import { maxPromptBytes } from "../sandbox/sandbox";
 import { handleWebhook } from "./webhook";
 
+export { Schedule } from "../factory/schedule";
 export { Outbound } from "../sandbox/outbound";
 export { AgentSandbox } from "../sandbox/sandbox";
 

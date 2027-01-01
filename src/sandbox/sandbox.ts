@@ -286,6 +286,19 @@ export class AgentSandbox extends DurableObject<Env> {
     return this.handle({ type: "work-requested", request, branch });
   }
 
+  // What to work on again if a schedule created this issue. The webhook cannot
+  // take the text from the issue, because the owner did not write it.
+  readScheduledRequest(): IssueRequest | undefined {
+    const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
+
+    if (!job?.scheduled) {
+      return undefined;
+    }
+
+    const { repository, issue, title, body, delivery } = job;
+    return { repository, issue, title, body, delivery, scheduled: true };
+  }
+
   // Called when GitHub Actions reports that the checks of a pull request the
   // factory opened have failed.
   startFix(failure: CheckFailure): Promise<EventResult> {

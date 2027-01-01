@@ -2,6 +2,7 @@ import { knowledgeInstructions, keepKnowledge } from "./knowledge";
 import { z } from "zod";
 import { readFailedSteps } from "../github/checks";
 import type { FailedStep } from "../github/checks";
+import { closeIssue } from "../github/github";
 import { callGitHub } from "../github/github-api";
 import { readReview } from "../github/reviews";
 import type { ReviewText } from "../github/reviews";
@@ -17,7 +18,15 @@ export type IssueRequest = {
 	body: string;
 	// Identifies the event, also when GitHub sends it again
 	delivery: string;
+	// Whether a schedule created the issue. Its text then comes from the schedule.
+	scheduled?: boolean;
 };
+
+// Issue numbers repeat between repositories, so the name needs both. The API
+// does not accept "/" or "#" in a name, so it cannot reach these sandboxes.
+export function sandboxName(repository: string, issue: number | string): string {
+	return `${repository.toLowerCase()}#${issue}`;
+}
 
 // A limit on automatic fixes for the checks of one pull request
 export const maxFixAttempts = 2;
@@ -216,6 +225,9 @@ export const comments = {
 		`PRに新しいコミットがあるため、修正をやめました。`,
 	noChanges: (result: string, denied?: Array<DeniedOperation>) =>
 		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint("create")}`,
+	// The next time of the schedule starts only when this issue is closed.
+	nothingToDo: (result: string, denied?: Array<DeniedOperation>) =>
+		`作業は終わりました。ファイルの変更がなかったため、PRは作成せず、このIssueを閉じます。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
 	// Only a label on the issue counts, also when this is on the pull request.
 	needsApproval: (
 		{ kind, issue }: Pick<IssueJob, "kind" | "issue">,
@@ -233,8 +245,9 @@ export const comments = {
 		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint(kind)}`,
 };
 
-// Without `pull`, the comment goes on the issue.
-export type IssueComment = { text: string; pull?: number };
+// Without `pull`, the comment goes on the issue. With `close`, the issue is
+// closed too.
+export type IssueComment = { text: string; pull?: number; close?: boolean };
 
 export function pullNumber({ prUrl }: Pick<IssueJob, "prUrl">): number | undefined {
 	const number = /\/pull\/(\d+)$/.exec(prUrl ?? "")?.[1];
@@ -250,13 +263,19 @@ export function commentFor(job: IssueJob, text: string): IssueComment {
 export async function sendComment(
 	env: Env,
 	{ repository, issue }: Pick<IssueRequest, "repository" | "issue">,
-	{ text, pull }: IssueComment,
+	{ text, pull, close }: IssueComment,
 ): Promise<void> {
 	const token = await createToken(
 		env,
 		repository,
 		pull === undefined ? { issues: "write" } : { pull_requests: "write" },
 	);
+
+	// First, because closing again after a failure does no harm.
+	if (close) {
+		await closeIssue(token, repository, issue);
+	}
+
 	await callGitHub(
 		token,
 		"POST",

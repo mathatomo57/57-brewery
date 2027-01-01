@@ -4,7 +4,7 @@ title: システム構成と作業の流れ
 description: 構成要素のつながり、Issue から PR のマージまでの流れ、安全のための決まり。全体を知りたいときに最初に読む。
 tags: [architecture, security]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T13:47:34Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
 ---
 
 # システム構成と作業の流れ
@@ -75,7 +75,7 @@ sequenceDiagram
 
 - コンテナには本物の鍵を渡さない。GitHub への書き込みは Worker が行う
 - コンテナが通信できるのは、AI Gateway、対象リポジトリの clone、npm のダウンロードだけ。作業中は GitHub にも届かない
-- 作業が始まるのは、オーナーが書いた Issue に、オーナーがラベルを付けたときだけ
+- 作業が始まるのは、オーナーが書いた Issue にオーナーがラベルを付けたときと、オーナーが登録した予定の日時になったときだけ
 - レビューは、オーナーと設定に書いたボットのものだけを受け付ける。指摘が正しいかを別の Claude が確かめ、正しいものだけを直す
 - `main` が進んだら、開いている PR に取り込む。人がコミットを追加した PR には取り込まない
 - 依存関係のファイルが変わったら、オーナーが `allow-deps` ラベルを付けるまで PR を作らない
