@@ -7,6 +7,7 @@ const requestTimeout = 4 * 60 * 1000;
 // An alarm of a Durable Object can run for 15 minutes. After this time, Claude
 // has to answer with what it knows.
 const toolTime = 8 * 60 * 1000;
+const totalTime = 13 * 60 * 1000;
 
 // Everything that Claude returns goes back unchanged, so other fields are kept.
 const Block = z.looseObject({ type: z.string() });
@@ -35,13 +36,14 @@ export type Question = {
 async function callClaude(
 	env: Env,
 	body: object,
+	timeLeft: number,
 ): Promise<z.infer<typeof ClaudeResponse>> {
 	const response = await fetch(
 		`https://gateway.ai.cloudflare.com/v1/${env.AI_GATEWAY_ACCOUNT_ID}/${env.AI_GATEWAY_ID}/anthropic/v1/messages`,
 		{
 			method: "POST",
 			redirect: "manual",
-			signal: AbortSignal.timeout(requestTimeout),
+			signal: AbortSignal.timeout(Math.min(requestTimeout, timeLeft)),
 			headers: {
 				"anthropic-version": "2023-06-01",
 				"cf-aig-authorization": `Bearer ${env.AI_GATEWAY_TOKEN}`,
@@ -68,18 +70,23 @@ export async function askClaude(
 	const start = Date.now();
 
 	for (let count = 1; count <= maxRequests; count += 1) {
-		const isLast = count === maxRequests || Date.now() - start > toolTime;
-		const { content, stop_reason: reason } = await callClaude(env, {
-			model: env.MODEL,
-			max_tokens: maxTokens,
-			output_config: { effort: "medium" },
-			// The next request repeats everything up to here.
-			cache_control: { type: "ephemeral" },
-			system,
-			tools,
-			tool_choice: { type: isLast ? "none" : "auto" },
-			messages,
-		});
+		const elapsed = Date.now() - start;
+		const isLast = count === maxRequests || elapsed > toolTime;
+		const { content, stop_reason: reason } = await callClaude(
+			env,
+			{
+				model: env.MODEL,
+				max_tokens: maxTokens,
+				output_config: { effort: "medium" },
+				// The next request repeats everything up to here.
+				cache_control: { type: "ephemeral" },
+				system,
+				tools,
+				tool_choice: { type: isLast ? "none" : "auto" },
+				messages,
+			},
+			totalTime - elapsed,
+		);
 
 		if (reason === "tool_use" && !isLast) {
 			const uses = content.flatMap((block) => ToolUse.safeParse(block).data ?? []);

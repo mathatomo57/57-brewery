@@ -8,7 +8,8 @@ const Verification = z.object({ type: z.literal("url_verification"), challenge: 
 const MessageEvent = z.object({
 	type: z.literal("event_callback"),
 	event: z.object({
-		type: z.literal("message"),
+		// For a mention, Slack sends both, in any order.
+		type: z.enum(["app_mention", "message"]),
 		channel: z.string(),
 		user: z.string(),
 		text: z.string(),
@@ -18,8 +19,6 @@ const MessageEvent = z.object({
 		subtype: z.undefined().optional(),
 		bot_id: z.undefined().optional(),
 	}),
-	// The bot that receives the event
-	authorizations: z.array(z.object({ user_id: z.string() })),
 });
 
 async function hasValidSignature(
@@ -103,17 +102,16 @@ export async function handleSlackEvent(
 		return new Response("Ignored");
 	}
 
-	const { channel, text, ts, thread_ts: thread = ts } = message.event;
-	const mentions = message.authorizations.map(({ user_id }) => `<@${user_id}>`);
-	const isMention = mentions.some((mention) => text.includes(mention));
+	const { type, channel, text, ts, thread_ts: thread = ts } = message.event;
+	const isMention = type === "app_mention";
 
 	// A conversation starts with a mention.
 	if (thread === ts && !isMention) {
 		return new Response("Ignored");
 	}
 
-	const question = mentions
-		.reduce((rest, mention) => rest.replaceAll(mention, ""), text)
+	const question = text
+		.replace(/^\s*<@\w+>/, "")
 		.replaceAll("&lt;", "<")
 		.replaceAll("&gt;", ">")
 		.replaceAll("&amp;", "&")

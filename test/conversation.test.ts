@@ -40,7 +40,7 @@ async function send(body: string, timestamp = String(now()), signature?: string)
 }
 
 type EventFields = Partial<
-	Record<"user" | "channel" | "ts" | "thread_ts" | "bot_id" | "subtype", string>
+	Record<"type" | "user" | "channel" | "ts" | "thread_ts" | "bot_id" | "subtype", string>
 >;
 
 let time = 1_800_000_000;
@@ -55,8 +55,7 @@ async function say(text: string, event: EventFields = {}): Promise<string> {
 	const response = await send(
 		JSON.stringify({
 			type: "event_callback",
-			authorizations: [{ user_id: "UBOT" }],
-			event: { type: "message", channel: "C01", user: "U01", ts: nextTime(), text, ...event },
+			event: { type: text.startsWith("<@UBOT>") ? "app_mention" : "message", channel: "C01", user: "U01", ts: nextTime(), text, ...event },
 		}),
 	);
 	expect(response.status).toBe(200);
@@ -232,6 +231,17 @@ describe("a conversation", () => {
 		const ts = nextTime();
 		await say("<@UBOT> こんにちは", { ts });
 		expect(await say("<@UBOT> こんにちは", { ts })).toBe("Ignored");
+		await settle(ts);
+		expect(asked).toHaveLength(1);
+	});
+
+	it.each([
+		["first", ["message", "app_mention"], ["Ignored", "Recorded"]],
+		["last", ["app_mention", "message"], ["Recorded", "Ignored"]],
+	])("counts a mention once when the plain message comes %s", async (_order, types, results) => {
+		const ts = nextTime();
+		expect(await say("<@UBOT> こんにちは", { ts, type: types[0] })).toBe(results[0]);
+		expect(await say("<@UBOT> こんにちは", { ts, type: types[1] })).toBe(results[1]);
 		await settle(ts);
 		expect(asked).toHaveLength(1);
 	});
