@@ -10,11 +10,13 @@ import {
   deniedOperationsNote,
   fetchFixPrompt,
   fetchReview,
+  notifyComment,
   sendComment,
 } from "../factory/issue-job";
 import type {
   DeniedOperation,
   IssueComment,
+  Report,
   IssueJob,
   IssueRequest,
   ReviewReference,
@@ -574,7 +576,7 @@ export class AgentSandbox extends DurableObject<Env> {
   // for a review without anything to check.
   private async readRequest(
     job: Exclude<IssueJob, { kind: "merge" }>,
-  ): Promise<{ prompt: string; comment?: string; commentCount?: number } | undefined> {
+  ): Promise<{ prompt: string; comment?: Report; commentCount?: number } | undefined> {
     switch (job.kind) {
       case "create":
         return { prompt: buildPrompt(job), comment: comments.started };
@@ -705,8 +707,14 @@ export class AgentSandbox extends DurableObject<Env> {
     return { type: "comment-finished" };
   }
 
-  // A comment that fails must not repeat or stop the work.
+  // A comment that fails must not repeat or stop the work. The owner hears about
+  // it on Slack also when GitHub did not take the comment.
   private async comment(job: IssueJob, comment: IssueComment): Promise<void> {
+    await this.commentOnGitHub(job, comment);
+    await notifyComment(this.env, job, comment);
+  }
+
+  private async commentOnGitHub(job: IssueJob, comment: IssueComment): Promise<void> {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         await sendComment(this.env, job, comment);

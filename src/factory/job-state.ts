@@ -8,7 +8,7 @@ import {
 	maxReviews,
 	pullNumber,
 } from "./issue-job";
-import type { IssueComment, IssueJob, IssueRequest, ReviewReference } from "./issue-job";
+import type { IssueComment, IssueJob, IssueRequest, Report, ReviewReference } from "./issue-job";
 import type { BranchState } from "./merge";
 import type { CommitResult, PublishResult } from "./publish";
 import { parseJudgment } from "./review";
@@ -174,9 +174,7 @@ function requestReview(
 	if (reviews >= maxReviews) {
 		return {
 			state: { ...state, job: { ...seen, reviewLimitReported: true } },
-			actions: job.reviewLimitReported
-				? []
-				: [commentOnPull(job, comments.reviewLimit())],
+			actions: job.reviewLimitReported ? [] : [commentOnPull(job, comments.reviewLimit())],
 		};
 	}
 
@@ -205,8 +203,8 @@ function requestMerge(state: JobState, branch: string, now: number): Decision {
 }
 
 // For an event of the pull request that does not start any work
-function commentOnPull(job: IssueJob, text: string): JobAction {
-	return { type: "comment", comment: { text, pull: pullNumber(job) } };
+function commentOnPull(job: IssueJob, report: Report): JobAction {
+	return { type: "comment", comment: { ...report, pull: pullNumber(job) } };
 }
 
 function queueFix(job: IssueJob, failedRunId: number): IssueJob {
@@ -484,17 +482,17 @@ function endMerge(
 	}
 }
 
-// Without a text, the person does not need to know about it. An approval is
+// Without a report, the person does not need to know about it. An approval is
 // kept, because it can be for the next work.
-function endMerging(state: JobState, job: IssueJob, now: number, text?: string): Decision {
+function endMerging(state: JobState, job: IssueJob, now: number, report?: Report): Decision {
 	return {
 		state: {
 			...state,
 			job: continueRun(job),
-			pendingComment: text === undefined ? state.pendingComment : commentFor(job, text),
+			pendingComment: report === undefined ? state.pendingComment : commentFor(job, report),
 		},
 		alarm: now,
-		actions: text === undefined ? [] : [{ type: "send-pending-comment" }],
+		actions: report === undefined ? [] : [{ type: "send-pending-comment" }],
 	};
 }
 
@@ -626,9 +624,9 @@ function endWithoutChanges(state: JobState, job: IssueJob, now: number): Decisio
 }
 
 function closeWithoutChanges(state: JobState, job: IssueJob, now: number): Decision {
-	const text = comments.nothingToDo(job.result ?? "", job.deniedOperations);
-	const decision = end(state, job, text, now);
-	return { ...decision, state: { ...decision.state, pendingComment: { text, close: true } } };
+	const report = comments.nothingToDo(job.result ?? "", job.deniedOperations);
+	const decision = end(state, job, report, now);
+	return { ...decision, state: { ...decision.state, pendingComment: { ...report, close: true } } };
 }
 
 // The next run needs the same approval, so it is kept.
@@ -637,7 +635,7 @@ function loseChanges(state: JobState, job: IssueJob, now: number): Decision {
 	return { ...decision, state: { ...decision.state, approved: state.approved } };
 }
 
-function end(state: JobState, job: IssueJob, text: string, now: number): Decision {
+function end(state: JobState, job: IssueJob, report: Report, now: number): Decision {
 	return {
 		state: {
 			...state,
@@ -645,7 +643,7 @@ function end(state: JobState, job: IssueJob, text: string, now: number): Decisio
 			approved: false,
 			hasSavedChanges: false,
 			approvalDeadline: undefined,
-			pendingComment: commentFor(job, text),
+			pendingComment: commentFor(job, report),
 		},
 		// Sends the comment if a restart stops the actions, and continues the run.
 		alarm: now,

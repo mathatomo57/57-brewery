@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { GitHubError } from "../github/github-api";
 import { createIssue, isIssueOpen } from "../github/github";
-import { sandboxName, sendComment } from "./issue-job";
+import { notifyComment, sandboxName, sendComment } from "./issue-job";
+import type { Report } from "./issue-job";
 import { createToken, factoryLabel } from "./publish";
 
 export const scheduleKey = "schedule";
@@ -95,17 +96,25 @@ export function describeTime(time: number): string {
 }
 
 export const scheduleComments = {
-	registered: (time: number) =>
-		`予定を登録しました。次は${describeTime(time)}(日本時間)に作業を始めます。\n\n止めるには、このIssueを閉じてください。内容を変えるには、本文を編集してから \`57-brewer:schedule\` ラベルを外して付け直してください。`,
-	invalid:
-		"予定を登録できませんでした。Issueフォームと同じ形で、頻度、時刻、頼みたいことを書いてください。直したら、`57-brewer:schedule` ラベルを外して付け直してください。",
-	skipped: (issue: number, time: number) =>
-		`前回の #${issue} が開いているため、今回は作業を始めませんでした。#${issue} を閉じると、次の回から再開します。次は${describeTime(time)}(日本時間)です。`,
-	uncertain: (time: number) =>
-		`GitHubとの通信が途中で切れたため、今回の作業を始められませんでした。作業の始まっていないIssueが残っていたら、閉じてください。次は${describeTime(time)}(日本時間)です。`,
-	failed: (time: number) =>
-		`途中で失敗したため、今回の作業を始められませんでした。次は${describeTime(time)}(日本時間)です。`,
-};
+	registered: (time: number) => ({
+		text: `予定を登録しました。次は${describeTime(time)}(日本時間)に作業を始めます。\n\n止めるには、このIssueを閉じてください。内容を変えるには、本文を編集してから \`57-brewer:schedule\` ラベルを外して付け直してください。`,
+	}),
+	invalid: {
+		text: "予定を登録できませんでした。Issueフォームと同じ形で、頻度、時刻、頼みたいことを書いてください。直したら、`57-brewer:schedule` ラベルを外して付け直してください。",
+	},
+	skipped: (issue: number, time: number) => ({
+		text: `前回の #${issue} が開いているため、今回は作業を始めませんでした。#${issue} を閉じると、次の回から再開します。次は${describeTime(time)}(日本時間)です。`,
+		notice: `前回の #${issue} が開いているため、予定の作業を始めませんでした。`,
+	}),
+	uncertain: (time: number) => ({
+		text: `GitHubとの通信が途中で切れたため、今回の作業を始められませんでした。作業の始まっていないIssueが残っていたら、閉じてください。次は${describeTime(time)}(日本時間)です。`,
+		notice: "予定の作業を始められませんでした。",
+	}),
+	failed: (time: number) => ({
+		text: `途中で失敗したため、今回の作業を始められませんでした。次は${describeTime(time)}(日本時間)です。`,
+		notice: "予定の作業を始められませんでした。",
+	}),
+} satisfies Record<string, Report | ((...args: Array<never>) => Report)>;
 
 // One object for each schedule, named like the sandbox of its issue. Its alarm
 // is the next time to start work.
@@ -117,7 +126,7 @@ export class Schedule extends DurableObject<Env> {
 
 		if (!parsed) {
 			await this.cancel();
-			this.ctx.waitUntil(this.comment({ repository, issue }, scheduleComments.invalid));
+			this.ctx.waitUntil(this.comment({ repository, issue, title }, scheduleComments.invalid));
 			return;
 		}
 
@@ -129,7 +138,7 @@ export class Schedule extends DurableObject<Env> {
 			lastIssue: this.read()?.lastIssue,
 		});
 		await this.ctx.storage.setAlarm(time);
-		this.ctx.waitUntil(this.comment({ repository, issue }, scheduleComments.registered(time)));
+		this.ctx.waitUntil(this.comment({ repository, issue, title }, scheduleComments.registered(time)));
 	}
 
 	async cancel(): Promise<void> {
@@ -250,13 +259,15 @@ export class Schedule extends DurableObject<Env> {
 
 	// A comment that fails must not stop the schedule.
 	private async comment(
-		issue: Pick<ScheduleIssue, "repository" | "issue">,
-		text: string,
+		issue: Pick<ScheduleIssue, "repository" | "issue" | "title">,
+		report: Report,
 	): Promise<void> {
 		try {
-			await sendComment(this.env, issue, { text });
+			await sendComment(this.env, issue, report);
 		} catch (error) {
 			console.error("Could not comment on the schedule", error);
 		}
+
+		await notifyComment(this.env, issue, report);
 	}
 }

@@ -6,7 +6,7 @@ tags: [architecture]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: partial
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:43:53Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T15:18:36Z" }
 ---
 
 # 0006 コードを役割で 4 つに分ける
@@ -30,6 +30,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-31T03:43:53Z" }
 
 ## 結果
 
+- `src/slack/` は [0021](0021-slack-bot.md) で追加した
 - レビュー役の AI などを足すときは、主に `src/factory/` に手順を追加すれば済む
 - 最初にフォルダだけを分け、動作は変えない。そのあとで [0005](0005-workflows-orchestrator.md) を実装する
 - 進め方の判断は [0013](0013-job-decisions.md) で `src/factory/` に移した。`src/sandbox/sandbox.ts` は判断の結果を保存し、操作を実行する部分も担当しているため、[0005](0005-workflows-orchestrator.md) を実装するまで `src/sandbox/` は `src/factory/` に依存する

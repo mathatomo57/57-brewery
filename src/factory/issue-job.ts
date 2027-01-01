@@ -6,6 +6,7 @@ import { closeIssue } from "../github/github";
 import { callGitHub } from "../github/github-api";
 import { readReview } from "../github/reviews";
 import type { ReviewText } from "../github/reviews";
+import { notifyOwner } from "../slack/slack";
 import { createToken, quote } from "./publish";
 import { describePoints } from "./review";
 import type { ReviewPoint } from "./review";
@@ -195,59 +196,101 @@ export function deniedOperationsNote(denied: Array<DeniedOperation> | undefined)
 	return `\n\nauto modeが拒否した操作があります(作業はそのまま続きました)。\n\n${quote(lines)}`;
 }
 
+// What the factory reports on GitHub. With `notice`, the owner has to do
+// something, so it also goes to Slack. `notice` must not contain output of
+// Claude Code. `url` is what the notice is about, if not the place of the comment.
+export type Report = { text: string; notice?: string; url?: string };
+
 export const comments = {
-	started: "作業を始めました。終わったら、このIssueにコメントします。",
-	fixStarted: "検査の失敗を直しています。終わったら、このPRにコメントします。",
-	reviewStarted: "レビューの指摘が正しいかを確かめています。終わったら、このPRにコメントします。",
-	reviewConfirmed: (points: Array<ReviewPoint>) =>
-		`レビューの指摘を確かめました。正しい指摘を直します。\n\n${describePoints(points)}`,
-	reviewRejected: (points: Array<ReviewPoint>) =>
-		`レビューの指摘を確かめましたが、直すものはありませんでした。\n\n${describePoints(points)}`,
-	reviewLimit: () =>
-		`レビューへの対応は${maxReviews}回までのため、新しいレビューには対応していません。内容を確認してください。`,
-	reviewUnchanged: (result: string, denied?: Array<DeniedOperation>) =>
-		`レビューの指摘を直そうとしましたが、ファイルの変更はありませんでした。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	mergeStarted: "`main` との衝突を直しています。終わったら、このPRにコメントします。",
-	mergeCommitted: (result: string, denied?: Array<DeniedOperation>) =>
-		`\`main\` を取り込み、衝突を直しました。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	mergeUnchanged: (result: string, denied?: Array<DeniedOperation>) =>
-		`衝突を直した結果、\`main\` との違いがなくなったため、PRには反映していません。このPRが必要かを確認してください。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	mergeLimit: () =>
-		`\`main\` と衝突しましたが、自動で直すのは${maxMergeFixes}回までのため、取り込みをやめました。手元で取り込んでください。`,
-	mergeFailed: (reason: string) =>
-		`\`main\` をPRに取り込めませんでした。\n\n${quote(reason)}\n\n${retryHint("merge")}`,
-	opened: (url: string) => `PRを作成しました: ${url}`,
-	fixCommitted: (result: string, denied?: Array<DeniedOperation>) =>
-		`修正を追加しました。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
-	couldNotFix: (result?: string, denied?: Array<DeniedOperation>) =>
-		`検査の失敗を自動では直せませんでした。${result === undefined ? "" : `\n\n${quote(result)}`}${deniedOperationsNote(denied)}`,
-	branchMoved: () =>
-		`PRに新しいコミットがあるため、修正をやめました。`,
-	noChanges: (result: string, denied?: Array<DeniedOperation>) =>
-		`作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint("create")}`,
+	started: { text: "作業を始めました。終わったら、このIssueにコメントします。" },
+	fixStarted: { text: "検査の失敗を直しています。終わったら、このPRにコメントします。" },
+	reviewStarted: {
+		text: "レビューの指摘が正しいかを確かめています。終わったら、このPRにコメントします。",
+	},
+	reviewConfirmed: (points: Array<ReviewPoint>) => ({
+		text: `レビューの指摘を確かめました。正しい指摘を直します。\n\n${describePoints(points)}`,
+	}),
+	reviewRejected: (points: Array<ReviewPoint>) => ({
+		text: `レビューの指摘を確かめましたが、直すものはありませんでした。\n\n${describePoints(points)}`,
+	}),
+	reviewLimit: () => ({
+		text: `レビューへの対応は${maxReviews}回までのため、新しいレビューには対応していません。内容を確認してください。`,
+		notice: "レビューへの対応が上限に達しました。",
+	}),
+	reviewUnchanged: (result: string, denied?: Array<DeniedOperation>) => ({
+		text: `レビューの指摘を直そうとしましたが、ファイルの変更はありませんでした。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+		notice: "レビューの指摘を直せませんでした。",
+	}),
+	mergeStarted: { text: "`main` との衝突を直しています。終わったら、このPRにコメントします。" },
+	mergeCommitted: (result: string, denied?: Array<DeniedOperation>) => ({
+		text: `\`main\` を取り込み、衝突を直しました。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	}),
+	mergeUnchanged: (result: string, denied?: Array<DeniedOperation>) => ({
+		text: `衝突を直した結果、\`main\` との違いがなくなったため、PRには反映していません。このPRが必要かを確認してください。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+		notice: "衝突を直した結果、PRの変更がなくなりました。",
+	}),
+	mergeLimit: () => ({
+		text: `\`main\` と衝突しましたが、自動で直すのは${maxMergeFixes}回までのため、取り込みをやめました。手元で取り込んでください。`,
+		notice: "`main` との衝突を自動で直せませんでした。",
+	}),
+	mergeFailed: (reason: string) => ({
+		text: `\`main\` をPRに取り込めませんでした。\n\n${quote(reason)}\n\n${retryHint("merge")}`,
+		notice: "`main` をPRに取り込めませんでした。",
+	}),
+	opened: (url: string) => ({
+		text: `PRを作成しました: ${url}`,
+		notice: "PRができました。",
+		url,
+	}),
+	fixCommitted: (result: string, denied?: Array<DeniedOperation>) => ({
+		text: `修正を追加しました。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	}),
+	couldNotFix: (result?: string, denied?: Array<DeniedOperation>) => ({
+		text: `検査の失敗を自動では直せませんでした。${result === undefined ? "" : `\n\n${quote(result)}`}${deniedOperationsNote(denied)}`,
+		notice: "検査の失敗を自動で直せませんでした。",
+	}),
+	branchMoved: () => ({
+		text: `PRに新しいコミットがあるため、修正をやめました。`,
+		notice: "PRに新しいコミットがあるため、修正をやめました。",
+	}),
+	noChanges: (result: string, denied?: Array<DeniedOperation>) => ({
+		text: `作業は終わりましたが、ファイルの変更がなかったため、PRは作成していません。\n\n${quote(result)}${deniedOperationsNote(denied)}\n\n${retryHint("create")}`,
+		notice: "ファイルの変更がなく、PRを作りませんでした。",
+	}),
 	// The next time of the schedule starts only when this issue is closed.
-	nothingToDo: (result: string, denied?: Array<DeniedOperation>) =>
-		`作業は終わりました。ファイルの変更がなかったため、PRは作成せず、このIssueを閉じます。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	nothingToDo: (result: string, denied?: Array<DeniedOperation>) => ({
+		text: `作業は終わりました。ファイルの変更がなかったため、PRは作成せず、このIssueを閉じます。\n\n${quote(result)}${deniedOperationsNote(denied)}`,
+	}),
 	// Only a label on the issue counts, also when this is on the pull request.
 	needsApproval: (
 		{ kind, issue }: Pick<IssueJob, "kind" | "issue">,
 		paths: Array<string>,
 		result = "",
-	) =>
-		`依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}${result === "" ? "" : `\n\n${quote(result)}`}\n\n問題がなければ、Issue #${issue} に \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。${kind === "create" ? "その場合は `57-brewer` ラベルも付け直してください。" : ""}`,
-	changesLost: (kind: IssueJob["kind"]) =>
-		`保存した変更が見つからないため、GitHubに反映できませんでした。${retryHint(kind)}`,
-	approvalExpired: (kind: IssueJob["kind"]) =>
-		`承認を7日待ちましたが付かなかったため、保存していた変更を削除しました。${retryHint(kind)}`,
-	interrupted: (kind: IssueJob["kind"]) =>
-		`処理が途中で中断しました。PRの状態を確認してください。${retryHint(kind)}`,
-	failed: (kind: IssueJob["kind"], reason: string, denied?: Array<DeniedOperation>) =>
-		`作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint(kind)}`,
-};
+	) => ({
+		text: `依存関係のファイルが変わっているため、GitHubへの反映を止めています。\n\n${quote(paths.join("\n"))}${result === "" ? "" : `\n\n${quote(result)}`}\n\n問題がなければ、Issue #${issue} に \`allow-deps\` ラベルを付けてください（すでに付いている場合は、外してから付け直してください）。7日たつと変更は消えます。${kind === "create" ? "その場合は `57-brewer` ラベルも付け直してください。" : ""}`,
+		notice: "依存関係の変更に承認が必要です。",
+	}),
+	changesLost: (kind: IssueJob["kind"]) => ({
+		text: `保存した変更が見つからないため、GitHubに反映できませんでした。${retryHint(kind)}`,
+		notice: "保存した変更が見つからず、反映できませんでした。",
+	}),
+	approvalExpired: (kind: IssueJob["kind"]) => ({
+		text: `承認を7日待ちましたが付かなかったため、保存していた変更を削除しました。${retryHint(kind)}`,
+		notice: "承認の期限が切れました。",
+	}),
+	interrupted: (kind: IssueJob["kind"]) => ({
+		text: `処理が途中で中断しました。PRの状態を確認してください。${retryHint(kind)}`,
+		notice: "作業が途中で中断しました。",
+	}),
+	failed: (kind: IssueJob["kind"], reason: string, denied?: Array<DeniedOperation>) => ({
+		text: `作業に失敗しました。\n\n${quote(reason)}${deniedOperationsNote(denied)}\n\n${retryHint(kind)}`,
+		notice: "作業に失敗しました。",
+	}),
+} satisfies Record<string, Report | ((...args: Array<never>) => Report)>;
 
 // Without `pull`, the comment goes on the issue. With `close`, the issue is
 // closed too.
-export type IssueComment = { text: string; pull?: number; close?: boolean };
+export type IssueComment = Report & { pull?: number; close?: boolean };
 
 export function pullNumber({ prUrl }: Pick<IssueJob, "prUrl">): number | undefined {
 	const number = /\/pull\/(\d+)$/.exec(prUrl ?? "")?.[1];
@@ -256,8 +299,8 @@ export function pullNumber({ prUrl }: Pick<IssueJob, "prUrl">): number | undefin
 
 // The issue is for the request and the pull request made from it. Everything
 // after that is about the pull request, so it goes there.
-export function commentFor(job: IssueJob, text: string): IssueComment {
-	return { text, pull: job.kind === "create" ? undefined : pullNumber(job) };
+export function commentFor(job: IssueJob, report: Report): IssueComment {
+	return { ...report, pull: job.kind === "create" ? undefined : pullNumber(job) };
 }
 
 export async function sendComment(
@@ -284,4 +327,23 @@ export async function sendComment(
 		z.unknown(),
 		{ body: text },
 	);
+}
+
+// Tells the owner on Slack, if the comment needs something from the owner. This
+// never throws.
+export async function notifyComment(
+	env: Env,
+	{ repository, issue, title }: Pick<IssueRequest, "repository" | "issue" | "title">,
+	{ notice, url, pull }: IssueComment,
+): Promise<void> {
+	if (notice === undefined) {
+		return;
+	}
+
+	const place = pull === undefined ? `issues/${issue}` : `pull/${pull}`;
+	await notifyOwner(env, {
+		text: notice,
+		url: url ?? `https://github.com/${repository}/${place}`,
+		title,
+	});
 }

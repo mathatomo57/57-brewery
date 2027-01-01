@@ -94,6 +94,8 @@ describe("nextRun", () => {
 });
 
 const sent: Array<{ method: string; path: string } & z.infer<typeof Sent>> = [];
+const Notice = z.object({ text: z.string() });
+const notices: Array<string> = [];
 let openIssues: Array<number> = [];
 // What GitHub answers when an issue is created
 let creation: "created" | "error" | "no-answer" = "created";
@@ -134,11 +136,17 @@ async function register(issue: number, body = form("毎日")): Promise<void> {
 
 beforeEach(() => {
 	sent.length = 0;
+	notices.length = 0;
 	openIssues = [];
 	creation = "created";
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
 		const { hostname, pathname } = new URL(request.url);
+
+		if (hostname === "slack.com") {
+			notices.push(Notice.parse(await request.json()).text);
+			return Response.json({ ok: true });
+		}
 
 		if (hostname !== "api.github.com") {
 			throw new Error(`Unexpected request to ${hostname}`);
@@ -178,7 +186,8 @@ describe("Schedule", () => {
 		const schedule = await stored(1);
 		expect(schedule?.request).toMatchObject({ issue: 1, title: "文書を直す" });
 		expect(await alarmOf(1)).toBe(schedule?.nextRun);
-		expect(commentsOn(1)).toEqual([scheduleComments.registered(schedule?.nextRun ?? 0)]);
+		expect(commentsOn(1)).toEqual([scheduleComments.registered(schedule?.nextRun ?? 0).text]);
+		expect(notices).toEqual([]);
 	});
 
 	it("stops when it is cancelled or replaced with an invalid text", async () => {
@@ -191,7 +200,7 @@ describe("Schedule", () => {
 		await register(2, "毎日");
 		expect(await stored(2)).toBeUndefined();
 		expect(await alarmOf(2)).toBeNull();
-		expect(commentsOn(2).at(-1)).toBe(scheduleComments.invalid);
+		expect(commentsOn(2).at(-1)).toBe(scheduleComments.invalid.text);
 	});
 
 	it("does not start early", async () => {
@@ -209,6 +218,9 @@ describe("Schedule", () => {
 		expect(created()).toEqual([]);
 		expect(commentsOn(4)).toHaveLength(2);
 		expect(commentsOn(4)[1]).toContain("#400");
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toContain("#400");
+		expect(notices[0]).toContain("https://github.com/test-owner/test-repo/issues/4|");
 		expect(await alarmOf(4)).toBeGreaterThan(Date.now());
 	});
 
@@ -223,7 +235,7 @@ describe("Schedule", () => {
 		expect(created()).toHaveLength(3);
 		const schedule = await stored(5);
 		expect(schedule?.nextRun).toBeGreaterThan(Date.now());
-		expect(commentsOn(5).at(-1)).toBe(scheduleComments.failed(schedule?.nextRun ?? 0));
+		expect(commentsOn(5).at(-1)).toBe(scheduleComments.failed(schedule?.nextRun ?? 0).text);
 	});
 
 	it("does not create a second issue when it is unknown whether the first one exists", async () => {
@@ -236,7 +248,7 @@ describe("Schedule", () => {
 		expect(created()).toHaveLength(1);
 		const schedule = await stored(6);
 		expect(schedule?.creating).toBeUndefined();
-		expect(commentsOn(6).at(-1)).toBe(scheduleComments.uncertain(schedule?.nextRun ?? 0));
+		expect(commentsOn(6).at(-1)).toBe(scheduleComments.uncertain(schedule?.nextRun ?? 0).text);
 		expect(schedule?.nextRun).toBeGreaterThan(Date.now());
 	});
 });

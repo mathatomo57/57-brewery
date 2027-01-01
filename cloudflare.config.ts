@@ -1,6 +1,8 @@
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
 import * as entrypoint from "./src/entry/index.ts" with { type: "cf-worker" };
-import { setting } from "./settings.js";
+import { optionalSetting, setting } from "./settings.js";
+
+const slackChannel = optionalSetting("SLACK_CHANNEL_ID");
 
 const agentSandbox = defineContainer({
   name: "sandbox-coding-agent-agentsandbox",
@@ -39,6 +41,11 @@ export default defineConfig(({ mode }) => ({
       // The bots whose reviews also start work, separated by spaces
       GITHUB_REVIEWER_BOT_IDS: bindings.text(setting("GITHUB_REVIEWER_BOT_IDS", mode)),
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
+      // Without a channel, nothing is sent to Slack, and no token is needed.
+      SLACK_CHANNEL_ID: bindings.text(slackChannel),
+      // The Slack user that the notices mention
+      SLACK_OWNER_ID: bindings.text(optionalSetting("SLACK_OWNER_ID")),
+      ...(slackChannel && { SLACK_BOT_TOKEN: bindings.secret() }),
     },
     exports: {
       AgentSandbox: exports.durableObject({

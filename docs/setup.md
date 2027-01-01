@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:45:28Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T15:18:36Z" }
 ---
 
 # 画面で行う設定
@@ -13,7 +13,7 @@ Cloudflare と GitHub の画面で行った設定は、コードに残りませ�
 
 ## 環境ごとの設定
 
-アカウントやリポジトリのように環境ごとに違う値は、[`settings.env.example`](../settings.env.example) をコピーした `settings.env` に書く。コミットはしない。同じ名前の環境変数があれば、そちらを優先する。デプロイのときに [`cloudflare.config.ts`](../cloudflare.config.ts) が読み、足りない値があればデプロイを止める。
+アカウントやリポジトリのように環境ごとに違う値は、[`settings.env.example`](../settings.env.example) をコピーした `settings.env` に書く。コミットはしない。同じ名前の環境変数があれば、そちらを優先する。デプロイのときに [`cloudflare.config.ts`](../cloudflare.config.ts) が読み、足りない値があればデプロイを止める。`SLACK_` で始まる値だけは、なくてもよい。
 
 シークレットはこのファイルに書かず、Worker に登録する。`settings.env` がなくても、型の確認とテストは動く。
 
@@ -67,6 +67,7 @@ App の名前は `57-brewer`。クライアント ID は `settings.env` の `GIT
 | `API_TOKEN` | Worker の API を呼ぶときの `Authorization: Bearer` の値（[`src/entry/index.ts`](../src/entry/index.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、呼び出し元の値も変える |
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | 新しい鍵を作り、同じ手順で変換して Worker に登録する。動作を確認してから、GitHub App の画面で古い鍵を削除する |
 | `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、すぐに GitHub App の Webhook の Secret も同じ値に変える。両方が揃うまでの通知は拒否される |
+| `SLACK_BOT_TOKEN` | Slack への投稿（[`src/slack/slack.ts`](../src/slack/slack.ts)）。`SLACK_CHANNEL_ID` を設定したときだけ必要 | [Slack で通知を受け取る](slack.md)の手順でアプリを作り、ワークスペースにインストールする | アプリの画面でトークンを無効にしてインストールし直し、新しいトークンを Worker に登録する |
 
 Worker への登録は `npm run deploy -- --secrets-file <ファイル>` で行う。最初のデプロイと、値を入れ替えるときだけ必要になる。登録した値は Worker に残るので、ふだんのデプロイでは渡さない。
 
