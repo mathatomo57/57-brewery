@@ -6,7 +6,7 @@ tags: [github]
 status: stable
 x-ai-factory-decided: "2027-01-01"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T08:09:46Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
 sources:
   - id: semver
     resource: https://semver.org/
@@ -33,6 +33,8 @@ sources:
 - 本番にデプロイしたコミットに、`0.0.1` のように番号だけのタグを付け、GitHub Releases に載せる
 - リリースノートは GitHub の自動生成を使い、PR のラベルで分類する
 - 依存関係の更新には Dependabot を使う
+
+バージョンはタグだけで決めます。npm に公開していないため、`package.json` に `version` は書きません。
 
 Renovate は併用しません。同じ更新の PR が 2 つできるためです。
 
