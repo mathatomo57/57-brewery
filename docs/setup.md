@@ -4,18 +4,25 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T10:17:46Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T13:43:08Z" }
 ---
 
 # 画面で行う設定
 
 Cloudflare と GitHub の画面で行った設定は、コードに残りません。ここに手順と理由をまとめ、同じ環境を作り直せるようにします。
 
+## 環境ごとの設定
+
+アカウントやリポジトリのように環境ごとに違う値は、[`.dev.vars.example`](../.dev.vars.example) をコピーした `.dev.vars` に書く。`.dev.vars` はコミットしない。デプロイのときに [`cloudflare.config.ts`](../cloudflare.config.ts) が読み、足りない値があればデプロイを止める。
+
+`.dev.vars` がなくても、型の確認とテストは動く。
+
 ## AI Gateway
 
 [ADR 0007](adr/0007-cost-limits.md) で決めた、Claude の利用料の上限をここで設定します。
 
-- ゲートウェイの ID は `default`。アカウント ID とあわせて [`cloudflare.config.ts`](../cloudflare.config.ts) の `AI_GATEWAY_ACCOUNT_ID`、`AI_GATEWAY_ID` を参照する
+- ゲートウェイの ID は `default`。変えるときは [`cloudflare.config.ts`](../cloudflare.config.ts) の `AI_GATEWAY_ID` も変える
+- アカウント ID は `.dev.vars` の `AI_GATEWAY_ACCOUNT_ID` に書く
 - 認証を有効にする。Worker はリクエストに `AI_GATEWAY_TOKEN` を付ける（[`src/sandbox/outbound.ts`](../src/sandbox/outbound.ts) を参照）
 - 費用の上限は 1 日 10 ドル。期間は 86,400 秒、方式は fixed にする
 - ログの収集を有効にする
@@ -24,7 +31,7 @@ Cloudflare と GitHub の画面で行った設定は、コードに残りませ�
 
 [ADR 0002](adr/0002-github-app.md) で決めた、個人のアクセストークンを使わない方針をここで設定します。
 
-App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`](../cloudflare.config.ts) の `GITHUB_APP_CLIENT_ID` を参照する。リポジトリの権限は次のとおり。
+App の名前は `57-brewer`。クライアント ID は `.dev.vars` の `GITHUB_APP_CLIENT_ID` に書く。リポジトリの権限は次のとおり。
 
 | 権限 | 設定 | 用途 |
 |---|---|---|
@@ -44,7 +51,7 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 
 1. GitHub App のインストール先の設定で、リポジトリへのアクセスを許可する
 2. リポジトリに `57-brewer` と `allow-deps` のラベルを作る
-3. [`cloudflare.config.ts`](../cloudflare.config.ts) の `GITHUB_REPOSITORIES` に追加し、デプロイする
+3. `.dev.vars` の `GITHUB_REPOSITORIES` に追加し、デプロイする
 4. PR で検査を実行する `.github/workflows/check.yml` を用意する。別の名前では自動修正が動かない
 5. ビルドやテストの方法を、リポジトリの `CLAUDE.md` に書く
 
@@ -61,7 +68,7 @@ App の名前は `57-brewer`。クライアント ID は [`cloudflare.config.ts`
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App のトークン発行に使う秘密鍵（[`src/github/github-app.ts`](../src/github/github-app.ts)） | GitHub App の画面で PEM をダウンロードし、PKCS#8 の DER に変換して Base64 にする | 新しい鍵を作り、同じ手順で変換して Worker に登録する。動作を確認してから、GitHub App の画面で古い鍵を削除する |
 | `GITHUB_WEBHOOK_SECRET` | GitHub からの Webhook の署名の検証（[`src/entry/webhook.ts`](../src/entry/webhook.ts)） | ランダムな文字列を生成する | 新しい値を Worker に登録し、すぐに GitHub App の Webhook の Secret も同じ値に変える。両方が揃うまでの通知は拒否される |
 
-ローカルで使う値は `.dev.vars` に置き、コミットしない。デプロイのときは、このファイルにある値だけが Worker に登録される。ここにない値は、前に登録したものがそのまま残る。
+ローカルで使う値は `.dev.vars` に置き、コミットしない。デプロイのときは、このファイルにあるシークレットだけが Worker に登録される。ここにないシークレットは、前に登録したものがそのまま残る。
 
 ## ラベル
 
