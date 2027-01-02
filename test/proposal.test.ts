@@ -166,6 +166,7 @@ describe("a proposal", () => {
 			body: work.body,
 			delivery: `proposal-${value}`,
 			proposed: true,
+			slackThread: "1.1",
 		});
 		expect(updated.at(-1)).toMatchObject({ channel: "C01", ts: "2.2" });
 		expect(updated.at(-1)?.text).toContain(`issues/${issue}|`);

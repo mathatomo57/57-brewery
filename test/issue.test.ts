@@ -394,7 +394,7 @@ describe("webhook for schedules", { tags: ["container"] }, () => {
 
 	it.each([
 		["a schedule", 922, { scheduled: true }],
-		["a proposal", 923, { proposed: true }],
+		["a proposal", 923, { proposed: true, slackThread: "1.1" }],
 	])("accepts labels from the owner on an issue that %s created", async (_source, issue, origin) => {
 		const author = { id: 9999 };
 		const job = jobFor(issue, { branch: `agent/issue-${issue}-abcdef12`, lastCommit: fixCommit });

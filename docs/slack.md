@@ -4,7 +4,7 @@ title: Slack で通知を受け取り、会話する
 description: Slack アプリを作って登録する手順、会話とボタンの使い方、通知するものの一覧。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-02T02:24:55Z" }
 sources:
   - id: manifest
     resource: https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests
@@ -67,6 +67,8 @@ sources:
 | 自動で直せなかったか、直すのをやめた | 予定を登録した、または登録できなかった |
 | 変更がなく、PR を作らなかった | 予定の作業で変更がなく、Issue を閉じた |
 | 予定の作業を始められなかった | |
+
+Slack のボタンで始めた作業の通知は、ボタンを押したスレッドに届きます。そのあとの検査やレビューについての通知も同じです。ほかの作業と予定の通知は、チャンネルに新しく投稿します。
 
 通知には決まった文、Issue のタイトル、GitHub へのリンクだけを書きます。詳しい内容はリンク先のコメントにあります。
 

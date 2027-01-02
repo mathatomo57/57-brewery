@@ -24,6 +24,8 @@ export type IssueRequest = {
 	// Whether the owner accepted it in Slack. The bot then created the issue, so
 	// its text on GitHub is not used.
 	proposed?: boolean;
+	// The thread in Slack where the owner accepted it. Notices go there.
+	slackThread?: string;
 };
 
 // Issue numbers repeat between repositories, so the name needs both. The API
@@ -347,7 +349,12 @@ export const approveAction = "approve-dependencies";
 // never throws.
 export async function notifyComment(
 	env: Env,
-	{ repository, issue, title }: Pick<IssueRequest, "repository" | "issue" | "title">,
+	{
+		repository,
+		issue,
+		title,
+		slackThread,
+	}: Pick<IssueRequest, "repository" | "issue" | "title" | "slackThread">,
 	{ notice, url, pull, askApproval }: IssueComment,
 	deadline?: number,
 ): Promise<void> {
@@ -361,6 +368,7 @@ export async function notifyComment(
 		text: notice,
 		url: url ?? `https://github.com/${repository}/${place}`,
 		title,
+		thread: slackThread,
 		...(askApproval &&
 			deadline !== undefined && {
 				button: {

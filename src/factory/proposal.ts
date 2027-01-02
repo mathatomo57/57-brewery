@@ -58,6 +58,7 @@ export type StoredProposal = {
 	id: string;
 	draft: Draft;
 	channel: string;
+	thread: string;
 	// The message with the button, known when the owner presses it
 	message?: string;
 	pressed?: boolean;
@@ -111,17 +112,17 @@ function buildCard(draft: Draft, id: string, result?: string, canPress = result 
 export async function propose(
 	env: Env,
 	proposals: DurableObjectNamespace<Proposal>,
-	place: { channel: string; thread: string },
+	place: Pick<StoredProposal, "channel" | "thread">,
 	draft: Draft,
 ): Promise<boolean> {
 	const id = crypto.randomUUID();
-	await proposals.getByName(id).save({ id, draft, channel: place.channel });
+	await proposals.getByName(id).save({ id, draft, ...place });
 	return postCard(env.SLACK_BOT_TOKEN, place, buildCard(draft, id));
 }
 
 // One object for each draft. Its alarm does what the owner accepted.
 export class Proposal extends DurableObject<Env> {
-	save(proposal: Pick<StoredProposal, "id" | "draft" | "channel">): void {
+	save(proposal: Pick<StoredProposal, "id" | "draft" | "channel" | "thread">): void {
 		this.ctx.storage.kv.put<StoredProposal>(proposalKey, proposal);
 	}
 
@@ -174,7 +175,7 @@ export class Proposal extends DurableObject<Env> {
 		);
 	}
 
-	private async carryOut({ id, draft, creating, created }: StoredProposal): Promise<void> {
+	private async carryOut({ id, draft, thread, creating, created }: StoredProposal): Promise<void> {
 		const { repository, title: name } = draft;
 		const isWork = draft.kind === "work";
 		const body = isWork
@@ -216,6 +217,7 @@ export class Proposal extends DurableObject<Env> {
 			await this.ctx.exports.AgentSandbox.getByName(target).startIssue({
 				...request,
 				delivery: `proposal-${id}`,
+				slackThread: thread,
 			});
 		} else {
 			await this.ctx.exports.Schedule.getByName(target).register(request);
