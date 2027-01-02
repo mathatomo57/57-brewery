@@ -17,6 +17,7 @@ import {
 } from "../src/factory/agent-sandbox";
 import type { EventResult } from "../src/factory/agent-sandbox";
 import { startMergeScript } from "../src/sandbox/merge-scripts";
+import { releaseBranch } from "../src/factory/release-state";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";
@@ -33,6 +34,26 @@ let commentRequests: "answer" | "hold" | "fail" = "answer";
 let branchHead = "s";
 let mergeStatus: 201 | 204 | 409 = 204;
 let openBranches: Array<string> = [];
+// The pull request that a workflow_run success event points at
+type CandidatePull = {
+	state: string;
+	title: string;
+	author: string;
+	base: string;
+	headRef: string;
+	sha: string;
+};
+let candidatePull: CandidatePull = {
+	state: "open",
+	title: "タイトル",
+	author: "someone",
+	base: "main",
+	headRef: "feature/x",
+	sha: "",
+};
+// Whether GitHub answers that the release branch does not exist yet
+let releaseBranchMissing = true;
+let existingReleasePull: { number: number; url: string } | undefined;
 // octocat/Hello-World has this commit on a branch that is not "test".
 const mainCommit = "b1b3f9723831141a31a1a7252a213e216ea76e56";
 const mergeCommit = "e".repeat(40);
@@ -163,6 +184,16 @@ beforeEach(() => {
 	branchHead = "s";
 	mergeStatus = 204;
 	openBranches = [];
+	candidatePull = {
+		state: "open",
+		title: "タイトル",
+		author: "someone",
+		base: "main",
+		headRef: "feature/x",
+		sha: fixCommit,
+	};
+	releaseBranchMissing = true;
+	existingReleasePull = undefined;
 	commitParents.length = 0;
 	publishedPaths.length = 0;
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -218,12 +249,34 @@ beforeEach(() => {
 			]);
 		}
 
+		if (request.method === "GET" && /\/pulls\/\d+$/.test(url.pathname)) {
+			return Response.json({
+				state: candidatePull.state,
+				title: candidatePull.title,
+				user: { login: candidatePull.author },
+				base: { ref: candidatePull.base },
+				head: { ref: candidatePull.headRef, sha: candidatePull.sha },
+			});
+		}
+
 		if (request.method === "GET" && url.pathname.endsWith("/pulls")) {
+			if (url.searchParams.has("head")) {
+				return Response.json(
+					existingReleasePull
+						? [{ number: existingReleasePull.number, html_url: existingReleasePull.url }]
+						: [],
+				);
+			}
+
 			const repo = { full_name: "test-owner/test-repo" };
 			return Response.json(openBranches.map((ref) => ({ head: { ref, repo } })));
 		}
 
 		if (request.method === "GET" && url.pathname.includes("/git/ref/heads/")) {
+			if (url.pathname.endsWith(`/${releaseBranch}`) && releaseBranchMissing) {
+				return Response.json({ message: "Not Found" }, { status: 404 });
+			}
+
 			const sha = url.pathname.endsWith("/main") ? mainCommit : branchHead;
 			return Response.json({ object: { sha } });
 		}
@@ -237,6 +290,11 @@ beforeEach(() => {
 						mergeStatus === 201 ? { sha: mergeCommit, parents } : { message: "Merge conflict" },
 						{ status: mergeStatus },
 					);
+		}
+
+		if (request.method === "POST" && url.pathname.endsWith("/git/refs")) {
+			sent.push({ path: url.pathname, title: "", body: await request.text() });
+			return Response.json({}, { status: 201 });
 		}
 
 		if (url.pathname.endsWith("/jobs")) {
@@ -427,6 +485,7 @@ type WorkflowRunOptions = {
 	headRepository?: { full_name: string } | null;
 	headBranch?: string;
 	headSha?: string;
+	pullNumbers?: Array<number>;
 };
 
 const fixCommit = "b3cbd5bbd7e81436d2eee04537ea2b4c0cad4cdf";
@@ -445,6 +504,7 @@ function workflowRunPayloadFor(options: WorkflowRunOptions): string {
 				options.headRepository === undefined
 					? { full_name: options.repository ?? "test-owner/test-repo" }
 					: options.headRepository,
+			pull_requests: (options.pullNumbers ?? [960]).map((number) => ({ number })),
 		},
 		repository: { full_name: options.repository ?? "test-owner/test-repo" },
 	});
@@ -486,7 +546,7 @@ async function seedJob(issue: number, job: IssueJob): Promise<void> {
 describe("workflow_run webhook filter", () => {
 	it.each<[string, WorkflowRunOptions]>([
 		["another action", { action: "in_progress" }],
-		["a conclusion that is not a failure", { conclusion: "success" }],
+		["a conclusion that is neither a failure nor a success", { conclusion: "cancelled" }],
 		["another triggering event", { event: "push" }],
 		["another workflow file", { path: ".github/workflows/other.yml" }],
 		["another repository", { repository: "test-owner/other" }],
@@ -525,6 +585,84 @@ describe("workflow_run webhook filter", () => {
 		});
 		expect(response.status).toBe(202);
 		expect(await response.text()).toBe("recorded");
+	});
+});
+
+const refs = () => sent.filter(({ path }) => path.endsWith("/git/refs"));
+
+describe("workflow_run success webhook (release)", () => {
+	it("merges a pull request that passed the checks into the release branch", async () => {
+		const response = await workflowRun({ conclusion: "success" });
+		expect(response.status).toBe(202);
+		expect(await response.text()).toBe("Included");
+		expect(refs().map(({ body }) => body)).toEqual([
+			JSON.stringify({ ref: `refs/heads/${releaseBranch}`, sha: mainCommit }),
+		]);
+		expect(merges().map(({ body }) => body)).toEqual([
+			JSON.stringify({ base: releaseBranch, head: fixCommit, commit_message: "Merge #960 into release" }),
+		]);
+		expect(pullRequests()).toHaveLength(1);
+		expect(pullRequests()[0]?.title).toMatch(/^Release \d{4}-\d{2}-\d{2}$/);
+	});
+
+	it("does not create the release branch again when it already exists", async () => {
+		releaseBranchMissing = false;
+		await workflowRun({ conclusion: "success" });
+		expect(refs()).toEqual([]);
+	});
+
+	it("does not open another release pull request when one is already open", async () => {
+		existingReleasePull = { number: 20, url: "https://github.com/test-owner/test-repo/pull/20" };
+		await workflowRun({ conclusion: "success" });
+		expect(pullRequests()).toEqual([]);
+	});
+
+	it.each<[string, Partial<CandidatePull>]>([
+		["a pull request into another branch", { base: "other" }],
+		["the release branch's own pull request", { headRef: releaseBranch }],
+		["a pull request that is no longer open", { state: "closed" }],
+	])("ignores %s", async (_description, overrides) => {
+		candidatePull = { ...candidatePull, ...overrides };
+		const response = await workflowRun({ conclusion: "success" });
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("Ignored");
+		expect(refs()).toEqual([]);
+	});
+
+	it("ignores an event for a commit that is no longer the head of the pull request", async () => {
+		const response = await workflowRun({ conclusion: "success", headSha: "a".repeat(40) });
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("Ignored");
+	});
+
+	it("ignores a major dependabot update", async () => {
+		candidatePull = {
+			...candidatePull,
+			author: "dependabot[bot]",
+			title: "Bump axios from 1.2.3 to 2.0.0",
+		};
+		const response = await workflowRun({ conclusion: "success" });
+		expect(await response.text()).toBe("Ignored");
+		expect(refs()).toEqual([]);
+	});
+
+	it.each(["Bump axios from 1.2.3 to 1.3.0", "Bump the packages group with 3 updates"])(
+		"includes a minor or patch dependabot update: %s",
+		async (title) => {
+			candidatePull = { ...candidatePull, author: "dependabot[bot]", title };
+			const response = await workflowRun({ conclusion: "success" });
+			expect(await response.text()).toBe("Included");
+		},
+	);
+
+	it("comments on the pull request and does not open the release pull request on a conflict", async () => {
+		mergeStatus = 409;
+		const response = await workflowRun({ conclusion: "success" });
+		expect(await response.text()).toBe("Ignored");
+		expect(comments(960)).toEqual([
+			"検査は通過しましたが、リリースブランチへの自動マージが衝突したため、リリースPRには含めていません。必要であれば手元でリリースブランチに取り込んでください。",
+		]);
+		expect(pullRequests()).toEqual([]);
 	});
 });
 

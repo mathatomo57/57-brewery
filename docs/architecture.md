@@ -4,7 +4,7 @@ title: システム構成と作業の流れ
 description: 構成要素のつながり、Issue から PR のマージまでの流れ、安全のための決まり。全体を知りたいときに最初に読む。
 tags: [architecture, security]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-02T02:16:20Z" }
+generated: { by: claude-code/claude-sonnet-5, at: "2027-01-02T05:06:07Z" }
 ---
 
 # システム構成と作業の流れ
@@ -123,10 +123,14 @@ sequenceDiagram
     Worker->>GitHub: main を PR に取り込む
     Worker->>コンテナ: 衝突したら、修正を頼む（3 回まで）
   end
-  オーナー->>GitHub: 確認してマージする
+  opt 検査に成功した
+    GitHub->>Worker: workflow_run を通知
+    Worker->>GitHub: リリースブランチに取り込む（ADR 0025）
+  end
+  オーナー->>GitHub: リリースPRを確認してマージする
 ```
 
-修正で依存関係のファイルが変わったときも、PR に反映する前に承認を待ちます。
+修正で依存関係のファイルが変わったときも、PR に反映する前に承認を待ちます。検査に成功した PR のリリースブランチへの取り込みは人の確認を待たずに行いますが、本番に反映する最終判断（リリース PR のマージ）は引き続き人が行います。
 
 ### 報告を書く場所
 
@@ -153,6 +157,6 @@ sequenceDiagram
 - 1 回の作業は 30 分まで。Claude の利用料は AI Gateway で 1 日の上限を決める
 - Slack には、作業中の Claude Code の出力を送らない
 - Slack で会話する Claude は GitHub を読み、依頼や予定の案を見せるだけで、変更はできない。答えるのはオーナーだけ
-- PR のマージは人が行う
+- 検査を通過した PR はリリースブランチへ自動で取り込むが、本番に反映する PR（リリースPR）のマージは人が行う
 
 決めた理由は [ADR](adr/index.md) にあります。

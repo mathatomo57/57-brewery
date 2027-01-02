@@ -3,6 +3,7 @@ import type { ChangedFile, Checkout } from "../sandbox/changes";
 import { addCommit, addLabel, createPullRequest } from "../github/github";
 import { createInstallationToken } from "../github/github-app";
 import { findRepository } from "../github/repositories";
+import { findOpenPullRequest, openBranchPullRequest } from "../github/branches";
 import { knowledgePaths } from "./knowledge";
 import type { Permissions } from "../github/github-app";
 
@@ -168,6 +169,23 @@ export async function addFixCommit(
 		...(mergeInto === undefined ? null : { parents: [mergeInto, checkout.commit] }),
 	});
 	return { state: "committed", commit };
+}
+
+// Opens a pull request between two branches that already exist, for the
+// release branch of docs/adr/0025-release-train.md. There are no new files to
+// check for dependency changes, because the commits already went through the
+// checks above this one or through the approval they needed.
+export async function openReleasePullRequest(
+	env: Env,
+	repository: string,
+	options: { head: string; base: string; title: string; body: string },
+): Promise<{ number: number; url: string }> {
+	const token = await createToken(env, repository, { pull_requests: "write" });
+	const existing = await findOpenPullRequest(token, repository, {
+		head: options.head,
+		base: options.base,
+	});
+	return existing ?? openBranchPullRequest(token, repository, options);
 }
 
 const decoder = new TextDecoder();
