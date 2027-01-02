@@ -14,6 +14,8 @@ import type { CommitResult, PublishResult } from "./publish";
 import { parseJudgment } from "./review";
 
 const approvalTimeLimit = 7 * 24 * 60 * 60 * 1000;
+const taskTimeLimit = 30 * 60 * 1000;
+const taskCheckInterval = 60 * 1000;
 
 // Everything that decides what happens next. AgentSandbox stores each value
 // under its own key.
@@ -23,6 +25,8 @@ export type JobState = {
 	approved: boolean;
 	hasSavedChanges: boolean;
 	approvalDeadline: number | undefined;
+	// When to stop the task. Tasks that the API started have one too.
+	taskDeadline: number | undefined;
 	// A comment that is not known to have been sent. Its destination is kept with
 	// it, because the job can be about something else by the time it is sent.
 	pendingComment: IssueComment | undefined;
@@ -47,6 +51,7 @@ export type JobEvent =
 	| { type: "prepared"; prompt: string; commit: string | undefined; commentCount?: number }
 	| { type: "review-empty" }
 	| { type: "task-started" }
+	| { type: "task-checked"; running: boolean }
 	| { type: "branch-inspected"; branch: BranchState }
 	| { type: "main-merged"; result: MergeResult }
 	| { type: "task-ended"; status: TaskStatus }
@@ -60,8 +65,9 @@ export type JobAction =
 	// Builds the prompt and clones the repository into a new container
 	| { type: "prepare" }
 	| { type: "start-task"; prompt: string }
-	// Without a job, the task was started through the API and has no result to report.
-	| { type: "check-task"; reportEnd: boolean }
+	| { type: "check-task" }
+	| { type: "stop-task"; error: string }
+	| { type: "read-task" }
 	| { type: "collect-changes" }
 	| { type: "publish" }
 	| { type: "inspect-branch" }
@@ -103,6 +109,18 @@ export function decide(state: JobState, event: JobEvent, now: number): Decision 
 			return wakeUp(state, now);
 		case "comment-finished":
 			return { state: { ...state, pendingComment: undefined }, actions: [] };
+		case "task-started":
+			return {
+				state: {
+					...state,
+					job: job?.phase === "starting" ? { ...job, phase: "working" } : job,
+					taskDeadline: now + taskTimeLimit,
+				},
+				alarm: now + taskCheckInterval,
+				actions: [],
+			};
+		case "task-checked":
+			return checkTask(state, event.running, now);
 		default:
 			return job ? continueJob(state, job, event, now) : ignore(state);
 	}
@@ -311,9 +329,36 @@ function wakeUp(state: JobState, now: number): Decision {
 		default:
 			return {
 				state,
-				actions: [{ type: "check-task", reportEnd: job?.phase === "working" }],
+				actions: [{ type: "check-task" }],
 			};
 	}
+}
+
+// Without a job, the task was started through the API and has no result to report.
+function checkTask(state: JobState, running: boolean, now: number): Decision {
+	const { job, taskDeadline } = state;
+
+	if (!running) {
+		// The deadline stays until the result is read, because a restart can come
+		// before that, and then the task is checked again.
+		return job?.phase === "working"
+			? { state, actions: [{ type: "read-task" }] }
+			: { state: { ...state, taskDeadline: undefined }, actions: [] };
+	}
+
+	// An event can start new work during the check. It has set its own alarm.
+	if (job && !["working", "done"].includes(job.phase)) {
+		return ignore(state);
+	}
+
+	const nextCheck = now + taskCheckInterval;
+
+	if (taskDeadline !== undefined && now >= taskDeadline) {
+		const error = `The task was stopped after ${taskTimeLimit / 60_000} minutes`;
+		return { state, actions: [{ type: "stop-task", error }] };
+	}
+
+	return { state, alarm: Math.min(nextCheck, taskDeadline ?? nextCheck), actions: [] };
 }
 
 // Handles the result of an action. A result that does not fit the phase is
@@ -327,7 +372,6 @@ function continueJob(
 			type:
 				| "prepared"
 				| "review-empty"
-				| "task-started"
 				| "branch-inspected"
 				| "main-merged"
 				| "task-ended"
@@ -362,12 +406,8 @@ function continueJob(
 		}
 	}
 
-	if (event.type === "task-started" && job.phase === "starting") {
-		return { state: { ...state, job: { ...job, phase: "working" } }, actions: [] };
-	}
-
 	if (event.type === "task-ended" && job.phase === "working") {
-		return endTask(state, job, event.status, now);
+		return endTask({ ...state, taskDeadline: undefined }, job, event.status, now);
 	}
 
 	if (event.type === "collected" && job.phase === "publishing") {

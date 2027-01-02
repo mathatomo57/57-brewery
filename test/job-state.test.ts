@@ -39,6 +39,7 @@ function stateIn(phase: Phase, changes: Partial<JobState> = {}): JobState {
 		approved: false,
 		hasSavedChanges: false,
 		approvalDeadline: undefined,
+		taskDeadline: undefined,
 		pendingComment: undefined,
 		...changes,
 	};
@@ -112,7 +113,7 @@ describe("which events each phase accepts", () => {
 	});
 
 	it("ignores results when there is no job", () => {
-		expect(decide(emptyState, { type: "task-started" }, now)).toEqual({
+		expect(decide(emptyState, { type: "review-empty" }, now)).toEqual({
 			state: emptyState,
 			actions: [],
 		});
@@ -223,9 +224,60 @@ describe("an alarm", () => {
 	});
 
 	it("checks a task that was started through the API", () => {
-		expect(decide(emptyState, alarm, now).actions).toEqual([
-			{ type: "check-task", reportEnd: false },
-		]);
+		expect(decide(emptyState, alarm, now).actions).toEqual([{ type: "check-task" }]);
+	});
+});
+
+const checked = (running: boolean): JobEvent => ({ type: "task-checked", running });
+
+describe("the time limit of a task", () => {
+	const minute = 60 * 1000;
+
+	it.each([
+		["of a job", stateIn("starting")],
+		["from the API", emptyState],
+	])("starts with a task %s", (_description, state) => {
+		const decision = decide(state, { type: "task-started" }, now);
+		expect(decision.state.taskDeadline).toBe(now + 30 * minute);
+		expect(decision.alarm).toBe(now + minute);
+		expect(decision.state.job?.phase).toBe(state.job && "working");
+	});
+
+	it.each([
+		["in a minute", now + 2 * minute, now + minute],
+		["at the deadline", now + 1, now + 1],
+		["in a minute without a deadline", undefined, now + minute],
+	])("checks a running task again %s", (_description, taskDeadline, alarm) => {
+		const state = stateIn("working", { taskDeadline });
+		expect(decide(state, checked(true), now)).toEqual({ state, alarm, actions: [] });
+	});
+
+	it("stops a task at the deadline", () => {
+		for (const state of [stateIn("working"), emptyState]) {
+			const due = { ...state, taskDeadline: now };
+			expect(decide(due, checked(true), now)).toEqual({
+				state: due,
+				actions: [{ type: "stop-task", error: "The task was stopped after 30 minutes" }],
+			});
+		}
+	});
+
+	it("reads the result only for a job", () => {
+		const ended = (state: JobState) => decide({ ...state, taskDeadline: now }, checked(false), now);
+		expect(ended(stateIn("working"))).toMatchObject({
+			state: { taskDeadline: now },
+			actions: [{ type: "read-task" }],
+		});
+		expect(ended(emptyState)).toEqual({ state: emptyState, actions: [] });
+	});
+
+	it("forgets the deadline when the result was read", () => {
+		const { state } = decide(stateIn("working", { taskDeadline: now }), succeeded, now);
+		expect(state.taskDeadline).toBeUndefined();
+	});
+
+	it("does not delay work that was requested during the check", () => {
+		expect(decide(stateIn("queued"), checked(true), now).alarm).toBeUndefined();
 	});
 });
 

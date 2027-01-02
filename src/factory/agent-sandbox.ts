@@ -33,6 +33,7 @@ export const jobKey = "issue-job";
 export const approvalKey = "dependencies-approved";
 export const savedChangesKey = "saved-changes";
 export const approvalDeadlineKey = "approval-deadline";
+export const taskDeadlineKey = "task-deadline";
 export const pendingCommentKey = "pending-comment";
 
 // "recorded" means that the event matters only after the current work.
@@ -46,6 +47,17 @@ type SavedChanges = { checkout: Checkout; files: Array<ChangedFile> };
 // because a container belongs to one, and the state of the run must be saved
 // together with the alarm.
 export class AgentSandbox extends Sandbox {
+  // Starts a task without an issue, for the API
+  async startTask(prompt: string): Promise<"started" | "busy"> {
+    const result = await this.launchTask(prompt);
+
+    if (result === "started") {
+      await this.handle({ type: "task-started" });
+    }
+
+    return result;
+  }
+
   // Called for the label that starts work on an issue
   startIssue(request: IssueRequest): Promise<EventResult> {
     const branch = `agent/issue-${request.issue}-${crypto.randomUUID().slice(0, 8)}`;
@@ -144,6 +156,7 @@ export class AgentSandbox extends Sandbox {
       approved: kv.get(approvalKey) === true,
       hasSavedChanges: kv.get(savedChangesKey) !== undefined,
       approvalDeadline: kv.get<number>(approvalDeadlineKey),
+      taskDeadline: kv.get<number>(taskDeadlineKey),
       pendingComment: this.readPendingComment(),
     };
   }
@@ -165,6 +178,10 @@ export class AgentSandbox extends Sandbox {
       this.putOrDelete(approvalDeadlineKey, next.approvalDeadline);
     }
 
+    if (next.taskDeadline !== previous.taskDeadline) {
+      this.putOrDelete(taskDeadlineKey, next.taskDeadline);
+    }
+
     if (next.pendingComment !== previous.pendingComment) {
       this.putOrDelete(pendingCommentKey, next.pendingComment);
     }
@@ -182,9 +199,16 @@ export class AgentSandbox extends Sandbox {
   private async perform(action: JobAction): Promise<JobEvent | undefined> {
     const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
 
-    if (action.type === "check-task") {
-      const ended = await this.checkTask();
-      return ended && action.reportEnd ? this.readTaskResult() : undefined;
+    // If one of these throws, the alarm runs again.
+    switch (action.type) {
+      case "check-task":
+        return { type: "task-checked", running: await this.isTaskRunning() };
+      case "stop-task":
+        await this.stopTask(action.error);
+        return { type: "task-checked", running: false };
+      case "read-task":
+        return this.readTaskResult();
+      default:
     }
 
     if (!job) {
@@ -201,7 +225,7 @@ export class AgentSandbox extends Sandbox {
         case "prepare":
           return await this.prepare(job);
         case "start-task":
-          await this.startTask(
+          await this.launchTask(
             action.prompt,
             job.kind === "review-check" ? judgmentSchema : undefined,
           );
