@@ -20,7 +20,7 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 | オーナー | 作業の開始と承認ができる、ただ 1 人の GitHub ユーザー | `GITHUB_OWNER_ID` |
 | 実行 | 1 つの依頼に対する 1 回分の作業。開始から報告まで | `IssueJob` |
 | 対象リポジトリ | ファクトリーが作業するリポジトリ。一覧にないリポジトリの通知は無視する | `GITHUB_REPOSITORIES` |
-| 作業場 | 1 つのコンテナと、それを操作する Durable Object。リポジトリと Issue の組ごとに 1 つ | `AgentSandbox` |
+| 作業場 | 1 つのコンテナと、それを操作する Durable Object。リポジトリと Issue の組ごとに 1 つ | `AgentSandbox`。コンテナの操作は `Sandbox` |
 | タスク | 作業場で Claude Code を 1 回動かすこと。上限は 30 分 | `startTask`、`TaskStatus` |
 | チェックアウト | clone したリポジトリ、ブランチ、コミットの記録。変更を比べる基準になる | `Checkout` |
 | 変更 | チェックアウトのコミットと比べて、追加、編集、削除されたファイル | `ChangedFile` |

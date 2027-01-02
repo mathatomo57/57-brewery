@@ -1,20 +1,10 @@
 import { isDependencyFile } from "../sandbox/changes";
-import type { ChangedFile } from "../sandbox/changes";
+import type { ChangedFile, Checkout } from "../sandbox/changes";
 import { addCommit, addLabel, createPullRequest } from "../github/github";
 import { createInstallationToken } from "../github/github-app";
 import { findRepository } from "../github/repositories";
 import { knowledgePaths } from "./knowledge";
 import type { Permissions } from "../github/github-app";
-
-// Recorded right after the clone, before Claude Code can change the repository.
-export type Checkout = {
-	repository: string;
-	branch: string;
-	// The changes are compared with this commit.
-	commit: string;
-	// For a merge, the head of the branch. Then `commit` is the one on main.
-	mergeInto?: string;
-};
 
 export type PublishResult =
 	| { state: "opened"; url: string; number: number; branch: string; commit: string }

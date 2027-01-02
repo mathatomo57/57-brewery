@@ -12,7 +12,7 @@ import {
 	scheduleKey,
 } from "../src/factory/schedule";
 import type { StoredSchedule } from "../src/factory/schedule";
-import { AgentSandbox } from "../src/sandbox/sandbox";
+import { AgentSandbox } from "../src/factory/agent-sandbox";
 
 const repository = "test-owner/test-repo";
 const Sent = z.object({
