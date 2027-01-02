@@ -49,9 +49,8 @@ sources:
 - 依存の向きは lint で確かめる（[`vite.config.ts`](../../vite.config.ts) の `no-restricted-imports`）。型だけの import も対象にする。フォルダを足すときは、ここにも足す
 - `src/github/` は、コミットするファイルの型を自分で持つ
 
-今のコードには、この決定に合わない所が残っています。分かっているのは次の 2 つです。
+今のコードには、この決定に合わない所が残っています。分かっているのは次の 1 つです。
 
 - `Schedule`、`Proposal`、`Conversation` では、判断と通信が同じメソッドにある
-- `AgentSandbox` の `checkTask` が、`decide` を通さずに作業の時間切れを判断している
 
 [^functional-core]: Functional Core, Imperative Shell

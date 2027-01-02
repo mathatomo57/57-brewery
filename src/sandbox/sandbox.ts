@@ -12,11 +12,9 @@ const stderrPath = `${taskDirectory}/stderr.log`;
 const exitCodePath = `${taskDirectory}/exit-code`;
 const pidPath = `${taskDirectory}/pid`;
 const inactivityTimeout = 30 * 60 * 1000;
-const taskCheckInterval = 60 * 1000;
-const taskTimeLimit = 30 * 60 * 1000;
 const taskKey = "task";
-export const taskDeadlineKey = "task-deadline";
-const taskTimedOutKey = "task-timed-out";
+// Why the task was stopped, if it was
+const taskStoppedKey = "task-timed-out";
 // Whether a task has been started in the running container. While this is
 // set, github.com stays unreachable, including across a Durable Object
 // restart. A new container clears it, so a clone can reach github.com again.
@@ -67,12 +65,6 @@ const stopTaskScript = `for i in 1 2 3 4 5 6 7 8 9 10; do
 	sleep 0.2
 done
 exit 1`;
-
-const timedOutStatus: TaskStatus = {
-  state: "failed",
-  error: `The task was stopped after ${taskTimeLimit / 60_000} minutes`,
-  deniedOperations: [],
-};
 
 const ResultEvent = z.object({
   type: z.literal("result"),
@@ -188,7 +180,8 @@ export class Sandbox extends DurableObject<Env> {
     return result;
   }
 
-  startTask(prompt: string, jsonSchema?: string): Promise<"started" | "busy"> {
+  // Something must check the task afterwards, and stop it if it runs for too long.
+  protected launchTask(prompt: string, jsonSchema?: string): Promise<"started" | "busy"> {
     return this.ctx.blockConcurrencyWhile(async () => {
       await this.startSandbox();
 
@@ -198,7 +191,7 @@ export class Sandbox extends DurableObject<Env> {
 
       await this.files.remove(taskDirectory, { recursive: true, force: true });
       await this.files.mkdir(taskDirectory);
-      this.ctx.storage.kv.delete(taskTimedOutKey);
+      this.ctx.storage.kv.delete(taskStoppedKey);
 
       // Recorded before the switch, so a restart during the switch still
       // keeps github.com unreachable. Rolled back if the switch fails, so
@@ -230,16 +223,14 @@ export class Sandbox extends DurableObject<Env> {
       );
 
       this.ctx.storage.kv.put(taskKey, "started");
-      this.ctx.storage.kv.put(taskDeadlineKey, Date.now() + taskTimeLimit);
-      await this.ctx.storage.setAlarm(Date.now() + taskCheckInterval);
       return "started";
     });
   }
 
-  // Returns whether no task runs any more.
-  protected async checkTask(): Promise<boolean> {
+  // Also forgets a task that has ended.
+  protected async isTaskRunning(): Promise<boolean> {
     if (!this.container.running) {
-      return true;
+      return false;
     }
 
     // Code in the sandbox can make the check fail. Then the time limit still
@@ -249,20 +240,11 @@ export class Sandbox extends DurableObject<Env> {
       () => true,
     );
 
-    if (running) {
-      const deadline = this.ctx.storage.kv.get<number>(taskDeadlineKey) ?? Infinity;
-
-      if (Date.now() < deadline) {
-        await this.ctx.storage.setAlarm(Math.min(Date.now() + taskCheckInterval, deadline));
-        return false;
-      }
-
-      await this.stopTask();
+    if (!running) {
+      this.ctx.storage.kv.delete(taskKey);
     }
 
-    this.ctx.storage.kv.delete(taskKey);
-    this.ctx.storage.kv.delete(taskDeadlineKey);
-    return true;
+    return running;
   }
 
   protected isRunning(): boolean {
@@ -341,10 +323,10 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   // Keeps the container, so that the changes up to this point can be read.
-  private async stopTask(): Promise<void> {
+  protected async stopTask(error: string): Promise<void> {
     // First, so that the task counts as failed even if the next step throws.
-    this.ctx.storage.kv.put(taskTimedOutKey, true);
-    console.warn("The task reached the time limit");
+    this.ctx.storage.kv.put(taskStoppedKey, error);
+    console.warn(error);
 
     if (!(await this.stopProcesses())) {
       console.warn("Could not stop the task, so the container is stopped");
@@ -354,11 +336,8 @@ export class Sandbox extends DurableObject<Env> {
 
   async readTask(): Promise<TaskStatus> {
     if (!this.container.running) {
-      if (this.ctx.storage.kv.get(taskTimedOutKey) !== undefined) {
-        return timedOutStatus;
-      }
-
-      return this.ctx.storage.kv.get(taskKey) === undefined ? { state: "none" } : { state: "lost" };
+      const ended = this.ctx.storage.kv.get(taskKey) === undefined ? "none" : "lost";
+      return this.readStop() ?? { state: ended };
     }
 
     return this.taskStatus();
@@ -469,8 +448,7 @@ export class Sandbox extends DurableObject<Env> {
     if (!this.container.running) {
       this.ctx.storage.kv.delete(taskKey);
       this.ctx.storage.kv.delete(checkoutKey);
-      this.ctx.storage.kv.delete(taskDeadlineKey);
-      this.ctx.storage.kv.delete(taskTimedOutKey);
+      this.ctx.storage.kv.delete(taskStoppedKey);
       this.ctx.storage.kv.delete(taskStartedKey);
       this.ctx.storage.kv.delete(repositoryKey);
       this.container.start({
@@ -505,9 +483,16 @@ export class Sandbox extends DurableObject<Env> {
     await this.container.interceptOutboundHttps("*", outbound);
   }
 
+  private readStop(): TaskStatus | undefined {
+    const error = this.ctx.storage.kv.get<string>(taskStoppedKey);
+    return error === undefined ? undefined : { state: "failed", error, deniedOperations: [] };
+  }
+
   private async taskStatus(): Promise<TaskStatus> {
-    if (this.ctx.storage.kv.get(taskTimedOutKey) !== undefined) {
-      return timedOutStatus;
+    const stopped = this.readStop();
+
+    if (stopped) {
+      return stopped;
     }
 
     const exitCode = await this.readOptionalText(exitCodePath);

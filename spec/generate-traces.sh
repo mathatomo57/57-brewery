@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 # The TypeScript backend does not download a binary, unlike the default one.
 quint() {
 	npx --yes @informalsystems/quint@0.35.1 run issue-job.qnt --main traces \
-		--backend typescript --mbt --seed 5 --verbosity 0 "$@"
+		--backend typescript --mbt --seed 11 --verbosity 0 "$@"
 }
 
 rm -f traces/*.itf.json

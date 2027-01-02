@@ -13,10 +13,10 @@ import {
 	jobKey,
 	pendingCommentKey,
 	savedChangesKey,
+	taskDeadlineKey,
 } from "../src/factory/agent-sandbox";
 import type { EventResult } from "../src/factory/agent-sandbox";
 import { startMergeScript } from "../src/sandbox/merge-scripts";
-import { taskDeadlineKey } from "../src/sandbox/sandbox";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";

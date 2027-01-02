@@ -131,7 +131,7 @@ module issueJob {
     val x = { ...s, alarm: false }
     s' = if (s.pendingComment) { ...x, handler: "comment", alarm: s.phase != "done" }
          else if (s.phase == "queued") { ...x, phase: "starting", container: false, claude: false, handler: "clone" }
-         else if (s.phase == "working") { ...x, handler: "collect" }
+         else if (s.phase == "working") { ...x, handler: "check" }
          // An interrupted merge starts again.
          else if (s.phase == "merging") { ...x, handler: "inspect" }
          else if (s.phase == "approved")
@@ -179,6 +179,12 @@ module issueJob {
   action blockGitHub = all { s.handler == "block", s' = { ...s, github: false, handler: "exec" } }
   action exec = all { s.handler == "exec",
     s' = { ...s, claude: true, phase: "working", alarm: true, handler: "idle", tasks: s.tasks + 1 } }
+  // The task still runs. The next alarm looks again.
+  action taskRuns = all { s.handler == "check", s' = { ...s, alarm: true, handler: "idle" } }
+  action taskEnds = all { s.handler == "check", s' = { ...s, claude: false, handler: "collect" } }
+  // The task ran for too long. What it did is not used.
+  action timeLimit = all { s.handler == "check", s' = { ...s, handler: "stop" } }
+  action stopTask = all { s.handler == "stop", s' = end(s, false) }
   action collect = { nondet change = Set("none", "code", "dependencies").oneOf()
     all { s.handler == "collect", s.kind != "review-check",
       s' = { ...s, phase: "publishing", change: change, saved: change != "none",
@@ -224,23 +230,23 @@ module issueJob {
 
   action step = any {
     labelAgent, approve, withdrawApproval, humanCommit, pushMain, checksPass, checksFail, submitReview,
-    wake, inspect, mergeMain, recordMerge, mergeFails, clone, skipReview, recordStart, blockGitHub, exec, collect, judgeReview, publish, write, recordCommit,
+    wake, inspect, mergeMain, recordMerge, mergeFails, clone, skipReview, recordStart, blockGitHub, exec, taskRuns, taskEnds, timeLimit, stopTask, collect, judgeReview, publish, write, recordCommit,
     comment, stepFails, restart, reconnect }
 
   // The same transitions as `step`, only for generating traces. `any` picks each
   // of its branches equally often, so the groups keep approvals and failures
   // from crowding out the steps that lead to a pull request.
   action traceStep = any {
-    any { wake, inspect, mergeMain, recordMerge, clone, skipReview, recordStart, blockGitHub, exec, collect, judgeReview, publish, write, recordCommit, comment },
-    any { wake, inspect, mergeMain, recordMerge, clone, recordStart, blockGitHub, exec, collect, judgeReview, publish, write, recordCommit, comment },
-    any { wake, inspect, mergeMain, recordMerge, clone, recordStart, blockGitHub, exec, collect, judgeReview, publish, write, recordCommit, comment },
+    any { wake, inspect, mergeMain, recordMerge, clone, skipReview, recordStart, blockGitHub, exec, taskRuns, taskEnds, timeLimit, stopTask, collect, judgeReview, publish, write, recordCommit, comment },
+    any { wake, inspect, mergeMain, recordMerge, clone, recordStart, blockGitHub, exec, taskEnds, collect, judgeReview, publish, write, recordCommit, comment },
+    any { wake, inspect, mergeMain, recordMerge, clone, recordStart, blockGitHub, exec, taskEnds, collect, judgeReview, publish, write, recordCommit, comment },
     any { labelAgent, pushMain, pushMain, checksPass, checksFail, checksFail, submitReview, submitReview },
     any { approve, withdrawApproval, humanCommit, stepFails, mergeFails, restart, reconnect } }
 
   // Only the transitions of a run without interruptions, to find a trace to a
   // late state quickly. Events arrive only when no work runs.
   action directStep = any {
-    wake, inspect, mergeMain, recordMerge, clone, recordStart, blockGitHub, exec, collect, judgeReview, publish, write,
+    wake, inspect, mergeMain, recordMerge, clone, recordStart, blockGitHub, exec, taskEnds, collect, judgeReview, publish, write,
     recordCommit, comment,
     all { s.labels == 0, labelAgent },
     all { s.phase == "done", s.handler == "idle", not(s.alarm), s.checks == "running", any { checksFail, submitReview, pushMain } } }
@@ -250,6 +256,9 @@ module issueJob {
   val humanCommitsKept = not(s.overwrote)
   val fixLimit = s.fixAttempts <= FIXES
   val githubBlocked = s.claude implies not(s.github)
+  // While a task runs, something always looks at it again, so that it cannot run
+  // without a limit.
+  val taskWatched = (s.handler == "idle" and s.phase == "working") implies s.alarm
   // The person always learns that a run ended or needs an approval.
   val alwaysReported = (s.handler == "idle" and s.pendingComment) implies s.alarm
   val idleWhenDone = s.handler == "idle" and s.phase == "done"

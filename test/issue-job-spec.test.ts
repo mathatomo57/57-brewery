@@ -58,6 +58,7 @@ class Factory {
 		approved: false,
 		hasSavedChanges: false,
 		approvalDeadline: undefined,
+		taskDeadline: undefined,
 		pendingComment: undefined,
 	};
 	private now = 0;
@@ -157,7 +158,7 @@ class Factory {
 				this.handle({ type: "review-empty" });
 				return;
 			case "judgeReview": {
-				this.take("check-task");
+				this.take("read-task");
 				// The model chooses whether a point is right.
 				const verdict = after.kind === "review-fix" ? "valid" : "invalid";
 				const points = [{ source: 0, claim: "", verdict, reason: "" }];
@@ -191,8 +192,25 @@ class Factory {
 				this.take("start-task");
 				this.handle({ type: "task-started" });
 				return;
-			case "collect":
+			case "taskRuns":
+			case "taskEnds":
 				this.take("check-task");
+				this.handle({ type: "task-checked", running: action === "taskRuns" });
+				return;
+			case "timeLimit":
+				// The model has no clock.
+				this.now = this.state.taskDeadline ?? this.now;
+				this.take("check-task");
+				this.handle({ type: "task-checked", running: true });
+				return;
+			case "stopTask":
+				this.take("stop-task");
+				this.handle({ type: "task-checked", running: false });
+				this.take("read-task");
+				this.fail();
+				return;
+			case "collect":
+				this.take("read-task");
 				this.handle({
 					type: "task-ended",
 					status: { state: "succeeded", result: "", deniedOperations: [] },
@@ -443,6 +461,10 @@ describe("the model of a job", () => {
 				"recordStart",
 				"blockGitHub",
 				"exec",
+				"taskRuns",
+				"taskEnds",
+				"timeLimit",
+				"stopTask",
 				"collect",
 				"judgeReview",
 				"publish",
