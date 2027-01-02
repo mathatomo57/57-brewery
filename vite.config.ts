@@ -5,12 +5,20 @@ import { defineConfig } from "vite-plus";
 // The direction of imports between the folders of src, from ADR 0024. Each
 // pattern is an import that the folder must not have, also for types.
 const forbiddenImports = {
-	chat: String.raw`^\.\./(entry|sandbox)/`,
-	factory: String.raw`^\.\./(entry|chat)/`,
+	chat: ["../entry/*", "../sandbox/*"],
+	factory: ["../entry/*", "../chat/*"],
 	// Outbound makes tokens for clones, so it needs these two modules of github.
-	sandbox: String.raw`^\.\./(entry|chat|factory|slack|github/(branches|checks|github|github-api|reviews)$)`,
-	github: String.raw`^\.\./`,
-	slack: String.raw`^\.\./`,
+	sandbox: [
+		"../entry/*",
+		"../chat/*",
+		"../factory/*",
+		"../slack/*",
+		"../github/*",
+		"!../github/github-app",
+		"!../github/repositories",
+	],
+	github: ["../*/*"],
+	slack: ["../*/*"],
 };
 
 export default defineConfig({
@@ -35,12 +43,12 @@ export default defineConfig({
 					"no-console": ["error", { allow: ["log", "warn", "error"] }],
 				},
 			},
-			...Object.entries(forbiddenImports).map(([folder, regex]) => ({
+			...Object.entries(forbiddenImports).map(([folder, group]) => ({
 				files: [`src/${folder}/**`],
 				rules: {
 					"no-restricted-imports": [
 						"error" as const,
-						{ patterns: [{ regex, message: "See docs/adr/0024-functional-core.md" }] },
+						{ patterns: [{ group, message: "See docs/adr/0024-functional-core.md" }] },
 					] satisfies [string, object],
 				},
 			})),
