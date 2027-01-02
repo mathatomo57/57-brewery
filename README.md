@@ -20,7 +20,3 @@ Add a label to a GitHub issue. Claude Code works on it in a container, and 57-br
 ## Documentation
 
 The glossary and design decisions are in [`docs/`](docs/index.md). The documentation is written in Japanese.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how to check your changes. This is a personal project, so issues and pull requests may not get a response.
