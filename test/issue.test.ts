@@ -5,7 +5,7 @@ import { z } from "zod";
 import { sandboxName } from "../src/factory/issue-job";
 import type { IssueComment, IssueJob } from "../src/factory/issue-job";
 import { scheduleKey } from "../src/factory/schedule";
-import type { StoredSchedule } from "../src/factory/schedule";
+import type { StoredSchedule } from "../src/factory/schedule-state";
 import {
 	AgentSandbox,
 	approvalDeadlineKey,

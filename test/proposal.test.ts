@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { z } from "zod";
 import type { IssueJob } from "../src/factory/issue-job";
 import { propose, proposalKey } from "../src/factory/proposal";
-import type { Draft, StoredProposal } from "../src/factory/proposal";
+import type { Draft, StoredProposal } from "../src/factory/proposal-state";
 import { scheduleKey } from "../src/factory/schedule";
-import type { StoredSchedule } from "../src/factory/schedule";
+import type { StoredSchedule } from "../src/factory/schedule-state";
 import { AgentSandbox, approvalDeadlineKey, approvalKey, jobKey } from "../src/factory/agent-sandbox";
 import { sendFromSlack } from "./slack-request";
 

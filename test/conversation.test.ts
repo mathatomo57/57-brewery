@@ -3,10 +3,10 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { conversationKey, failureReply, missingDraftReply } from "../src/chat/conversation";
-import type { StoredConversation } from "../src/chat/conversation";
+import type { StoredConversation } from "../src/chat/conversation-state";
 import { createToolRunner } from "../src/chat/tools";
 import { handleSlackEvent } from "../src/entry/slack-events";
-import type { Draft } from "../src/factory/proposal";
+import type { Draft } from "../src/factory/proposal-state";
 import { now, sendFromSlack } from "./slack-request";
 
 const repository = "test-owner/test-repo";

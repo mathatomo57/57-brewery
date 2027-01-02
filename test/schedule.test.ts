@@ -9,9 +9,9 @@ import {
 	nextRun,
 	parseSchedule,
 	scheduleComments,
-	scheduleKey,
-} from "../src/factory/schedule";
-import type { StoredSchedule } from "../src/factory/schedule";
+} from "../src/factory/schedule-state";
+import type { StoredSchedule } from "../src/factory/schedule-state";
+import { scheduleKey } from "../src/factory/schedule";
 import { AgentSandbox } from "../src/factory/agent-sandbox";
 
 const repository = "test-owner/test-repo";
