@@ -1,6 +1,6 @@
 ---
 type: Architecture Decision
-title: "0025 進行役の Workflows 移行を段階的に進める"
+title: "0026 進行役の Workflows 移行を段階的に進める"
 description: "[0005](0005-workflows-orchestrator.md) で決めた Workflows への移行を4段階に分け、割り込みの出来事の扱い、decide の引き継ぎ方、移行中の整合性、実行中のジョブとの互換性を決める。"
 tags: [architecture, cost]
 status: draft
@@ -19,7 +19,7 @@ sources:
     title: Workflows の Sleeping and retrying
 ---
 
-# 0025 進行役の Workflows 移行を段階的に進める
+# 0026 進行役の Workflows 移行を段階的に進める
 
 ## 背景
 

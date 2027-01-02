@@ -21,7 +21,8 @@
 * [0022 Slack の会話はコンテナを使わず、読むだけの Claude が答える](0022-slack-conversation.md) - スレッドごとの Durable Object が Worker から Claude を呼び、GitHub を読む道具だけを渡して、オーナーだけに答える。
 * [0023 Slack のボタンで、表示した案のとおりに作業を始める](0023-slack-buttons.md) - 会話の Claude は案を出すだけにし、オーナーがボタンを押したら、保存しておいた案のとおりに Worker が実行する。
 * [0024 判断と実行を分け、依存を一方向にする](0024-functional-core.md) - Functional Core, Imperative Shell の形を全体の方針にし、src の 6 つのフォルダの役割と依存の向きを決める。
-* [0025 進行役の Workflows 移行を段階的に進める](0025-workflows-migration-stages.md) - 0005 で決めた Workflows への移行を4段階に分け、割り込みの出来事の扱い、decide の引き継ぎ方、移行中の整合性、実行中のジョブとの互換性を決める。
+* [0025 検査を通過した PR をリリースブランチへ自動で集約する](0025-release-train.md) - main へのPRが検査を通過したら、人の確認を待たずにリリースブランチへ取り込む。本番への反映はリリースPRのマージで人が判断する。
+* [0026 進行役の Workflows 移行を段階的に進める](0026-workflows-migration-stages.md) - 0005 で決めた Workflows への移行を4段階に分け、割り込みの出来事の扱い、decide の引き継ぎ方、移行中の整合性、実行中のジョブとの互換性を決める。
 
 # 置き換えた ADR
 

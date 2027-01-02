@@ -6,8 +6,12 @@ updates:
       interval: weekly
       timezone: Asia/Tokyo
     groups:
+      # update-types を絞り、メジャーの更新はグループに入れずに 1 件ずつの PR にする。
+      # リリースブランチへの自動マージ（docs/adr/0025-release-train.md）は、
+      # グループの PR はパッチかマイナーだけと見なす。
       packages:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     # package.json also pins these in "overrides", so they are updated by hand,
     # together.
     ignore:
@@ -22,6 +26,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -30,6 +35,7 @@ updates:
     groups:
       images:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     # The checks use the same major version, so both are updated by hand.
     ignore:
       - dependency-name: node

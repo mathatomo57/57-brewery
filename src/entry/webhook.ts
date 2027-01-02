@@ -2,6 +2,7 @@ import { z } from "zod";
 import { findFactoryBranches, mainBranch } from "../factory/merge";
 import { sandboxName } from "../factory/issue-job";
 import { approvalLabel, factoryLabel, scheduleLabel } from "../factory/publish";
+import { includeInRelease } from "../factory/release";
 import { findRepository } from "../github/repositories";
 
 const startLabel = factoryLabel;
@@ -43,6 +44,8 @@ const WorkflowRunEvent = z.object({
 		head_sha: z.string(),
 		// Null when the fork has been deleted
 		head_repository: z.object({ full_name: z.string() }).nullable(),
+		// Empty for a run that GitHub cannot match to a pull request
+		pull_requests: z.array(z.object({ number: z.number() })).default([]),
 	}),
 	repository: z.object({ full_name: z.string() }),
 });
@@ -177,20 +180,39 @@ export async function handleWebhook(
 
 	if (eventName === "workflow_run") {
 		const event = parseWorkflowRunEvent(payload);
-		const match = event ? headBranch.exec(event.workflow_run.head_branch) : null;
 		const repository = event && findRepository(env, event.repository.full_name);
 
 		if (
 			!event ||
 			event.action !== "completed" ||
-			event.workflow_run.conclusion !== "failure" ||
 			event.workflow_run.event !== "pull_request" ||
 			event.workflow_run.path !== checkWorkflowPath ||
 			// A pull request from a fork can use the same branch name and commit.
 			event.workflow_run.head_repository?.full_name !== event.repository.full_name ||
-			!repository ||
-			!match
+			!repository
 		) {
+			return new Response("Ignored");
+		}
+
+		if (event.workflow_run.conclusion === "success") {
+			const [pull] = event.workflow_run.pull_requests;
+			const included =
+				pull !== undefined &&
+				(await includeInRelease(
+					env,
+					repository,
+					{ number: pull.number, commit: event.workflow_run.head_sha },
+					Date.now(),
+				));
+			return new Response(included ? "Included" : "Ignored", { status: included ? 202 : 200 });
+		}
+
+		const match =
+			event.workflow_run.conclusion === "failure"
+				? headBranch.exec(event.workflow_run.head_branch)
+				: null;
+
+		if (!match) {
 			return new Response("Ignored");
 		}
 
