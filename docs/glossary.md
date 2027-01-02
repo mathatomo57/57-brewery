@@ -4,7 +4,7 @@ title: 用語集
 description: 依頼、実行、作業場、変更、承認などの用語と、その関係、実行の状態。
 tags: [domain]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
+generated: { by: claude-code/claude-sonnet-5, at: "2027-01-02T05:06:07Z" }
 ---
 
 # 用語集
@@ -38,6 +38,8 @@ generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 | 案 | 会話の中でボットが書いた、依頼か予定の下書き。オーナーがボタンを押すと、そのとおりに依頼や予定になる。[ADR 0023](adr/0023-slack-buttons.md) で扱いを決めた | `Proposal` |
 | 知識 | 対象リポジトリの概念、関係、決定を書いた OKF の文書。[ADR 0019](adr/0019-repository-knowledge.md) で扱いを決めた | `knowledge.ts` |
 | 通信の制限 | コンテナの通信をすべて受け取り、許可したものだけを通す部分。タスクが動いている間は `github.com` への通信も止める | `Outbound` |
+| リリースブランチ | 検査を通過した `main` 向けの PR を集める、対象リポジトリごとのブランチ。[ADR 0025](adr/0025-release-train.md) で扱いを決めた | `releaseBranch`、`includeInRelease` |
+| リリースPR | リリースブランチから `main` への PR。マージして本番に反映するかは人が判断する | `openReleasePullRequest` |
 
 ## 関係
 
@@ -61,6 +63,9 @@ flowchart LR
   タスク -- 作る --> 変更
   変更 -- 必要なら待つ --> 承認
   変更 -- 1 対 0 か 1 --> PR
+  PR -- 検査を通過する --> リリースブランチ
+  リリースブランチ -- 1 対 1 --> リリースPR
+  オーナー -- マージして本番に反映する --> リリースPR
   タスク -- 読んで更新する --> 知識
   対象リポジトリ -- 持つ --> 知識
 ```

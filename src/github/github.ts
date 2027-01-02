@@ -46,6 +46,16 @@ export async function closeIssue(token: string, repository: string, number: numb
 	await call(token, repository, "PATCH", `/issues/${number}`, z.unknown(), { state: "closed" });
 }
 
+// GitHub uses the same path for issues and pull requests.
+export async function addComment(
+	token: string,
+	repository: string,
+	number: number,
+	body: string,
+): Promise<void> {
+	await call(token, repository, "POST", `/issues/${number}/comments`, z.unknown(), { body });
+}
+
 export type CommitFile =
 	| { path: string; deleted: true }
 	| {
