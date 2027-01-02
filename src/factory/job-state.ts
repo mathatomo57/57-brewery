@@ -339,8 +339,8 @@ function checkTask(state: JobState, running: boolean, now: number): Decision {
 	const { job, taskDeadline } = state;
 
 	if (!running) {
-		// The deadline stays until the job goes on, because a restart can come before
-		// that, and then the task is checked again.
+		// The deadline stays until the result is read, because a restart can come
+		// before that, and then the task is checked again.
 		return job?.phase === "working"
 			? { state, actions: [{ type: "read-task" }] }
 			: { state: { ...state, taskDeadline: undefined }, actions: [] };
@@ -407,7 +407,7 @@ function continueJob(
 	}
 
 	if (event.type === "task-ended" && job.phase === "working") {
-		return endTask(state, job, event.status, now);
+		return endTask({ ...state, taskDeadline: undefined }, job, event.status, now);
 	}
 
 	if (event.type === "collected" && job.phase === "publishing") {

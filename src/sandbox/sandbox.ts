@@ -484,8 +484,15 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   private readStop(): TaskStatus | undefined {
-    const error = this.ctx.storage.kv.get<string>(taskStoppedKey);
-    return error === undefined ? undefined : { state: "failed", error, deniedOperations: [] };
+    const stored = this.ctx.storage.kv.get<string | true>(taskStoppedKey);
+
+    if (stored === undefined) {
+      return undefined;
+    }
+
+    // Earlier versions stored `true`.
+    const error = stored === true ? "The task was stopped" : stored;
+    return { state: "failed", error, deniedOperations: [] };
   }
 
   private async taskStatus(): Promise<TaskStatus> {
