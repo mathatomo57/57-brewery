@@ -271,6 +271,11 @@ describe("the time limit of a task", () => {
 		expect(ended(emptyState)).toEqual({ state: emptyState, actions: [] });
 	});
 
+	it("forgets the deadline when the result was read", () => {
+		const { state } = decide(stateIn("working", { taskDeadline: now }), succeeded, now);
+		expect(state.taskDeadline).toBeUndefined();
+	});
+
 	it("does not delay work that was requested during the check", () => {
 		expect(decide(stateIn("queued"), checked(true), now).alarm).toBeUndefined();
 	});
