@@ -7,7 +7,7 @@ import { propose, proposalKey } from "../src/factory/proposal";
 import type { Draft, StoredProposal } from "../src/factory/proposal";
 import { scheduleKey } from "../src/factory/schedule";
 import type { StoredSchedule } from "../src/factory/schedule";
-import { AgentSandbox, approvalDeadlineKey, approvalKey, jobKey } from "../src/sandbox/sandbox";
+import { AgentSandbox, approvalDeadlineKey, approvalKey, jobKey } from "../src/factory/agent-sandbox";
 import { sendFromSlack } from "./slack-request";
 
 const repository = "test-owner/test-repo";

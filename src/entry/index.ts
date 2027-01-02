@@ -11,7 +11,7 @@ export { Conversation } from "../chat/conversation";
 export { Proposal } from "../factory/proposal";
 export { Schedule } from "../factory/schedule";
 export { Outbound } from "../sandbox/outbound";
-export { AgentSandbox } from "../sandbox/sandbox";
+export { AgentSandbox } from "../factory/agent-sandbox";
 
 const sandboxName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 

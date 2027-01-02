@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { ChangedFile } from "../sandbox/changes";
 import { callGitHub, GitHubError } from "./github-api";
 
 const GitObject = z.object({ sha: z.string() });
@@ -47,13 +46,22 @@ export async function closeIssue(token: string, repository: string, number: numb
 	await call(token, repository, "PATCH", `/issues/${number}`, z.unknown(), { state: "closed" });
 }
 
+export type CommitFile =
+	| { path: string; deleted: true }
+	| {
+			path: string;
+			deleted: false;
+			mode: "100644" | "100755" | "120000";
+			content: Uint8Array;
+	  };
+
 export type CommitOptions = {
 	token: string;
 	repository: string;
 	baseCommit: string;
 	branch: string;
 	title: string;
-	files: Array<ChangedFile>;
+	files: Array<CommitFile>;
 	// The files are compared with baseCommit. A merge has other parents.
 	parents?: Array<string>;
 };

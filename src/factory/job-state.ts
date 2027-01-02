@@ -1,4 +1,4 @@
-import type { CheckFailure, TaskStatus } from "../sandbox/sandbox";
+import type { TaskStatus } from "../sandbox/sandbox";
 import type { MergeResult } from "../github/branches";
 import {
 	commentFor,
@@ -26,6 +26,12 @@ export type JobState = {
 	// A comment that is not known to have been sent. Its destination is kept with
 	// it, because the job can be about something else by the time it is sent.
 	pendingComment: IssueComment | undefined;
+};
+
+export type CheckFailure = {
+	runId: number;
+	branch: string;
+	commit: string;
 };
 
 export type JobEvent =

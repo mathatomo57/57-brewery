@@ -6,6 +6,7 @@ import { closeIssue } from "../github/github";
 import { callGitHub } from "../github/github-api";
 import { readReview } from "../github/reviews";
 import type { ReviewText } from "../github/reviews";
+import type { DeniedOperation } from "../sandbox/sandbox";
 import { notifyOwner } from "../slack/slack";
 import { createToken, quote } from "./publish";
 import { describePoints } from "./review";
@@ -44,11 +45,6 @@ export const maxReviews = 2;
 export const maxMergeFixes = 3;
 
 export type ReviewReference = { id: number; pull: number };
-
-// A kind of operation that the auto mode classifier denied, and how many
-// times. Work can continue after a denial, so this does not mean the task
-// failed.
-export type DeniedOperation = { tool: string; count: number };
 
 type IssueJobBase = IssueRequest & {
 	branch: string;

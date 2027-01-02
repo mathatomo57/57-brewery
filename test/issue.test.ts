@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { z } from "zod";
 import { sandboxName } from "../src/factory/issue-job";
 import type { IssueComment, IssueJob } from "../src/factory/issue-job";
-import { startMergeScript } from "../src/factory/merge";
 import { scheduleKey } from "../src/factory/schedule";
 import type { StoredSchedule } from "../src/factory/schedule";
 import {
@@ -14,9 +13,10 @@ import {
 	jobKey,
 	pendingCommentKey,
 	savedChangesKey,
-	taskDeadlineKey,
-} from "../src/sandbox/sandbox";
-import type { EventResult } from "../src/sandbox/sandbox";
+} from "../src/factory/agent-sandbox";
+import type { EventResult } from "../src/factory/agent-sandbox";
+import { startMergeScript } from "../src/sandbox/merge-scripts";
+import { taskDeadlineKey } from "../src/sandbox/sandbox";
 
 // vitest.config.ts sets the secret, the owner, and the repository.
 const secret = "test-webhook-secret";

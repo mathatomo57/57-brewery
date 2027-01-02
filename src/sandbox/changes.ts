@@ -8,6 +8,16 @@ export type ChangedFile =
 	| { path: string; deleted: true }
 	| { path: string; deleted: false; mode: FileMode; content: Uint8Array };
 
+// Recorded right after the clone, before Claude Code can change the repository.
+export type Checkout = {
+	repository: string;
+	branch: string;
+	// The changes are compared with this commit.
+	commit: string;
+	// For a merge, the head of the branch. Then `commit` is the one on main.
+	mergeInto?: string;
+};
+
 const dependencyFiles = new Set([
 	".npmrc",
 	".pnpmfile.cjs",

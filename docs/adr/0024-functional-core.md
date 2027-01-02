@@ -19,7 +19,7 @@ sources:
 
 [0006](0006-code-modules.md) で `src/` を 4 つのフォルダに分けたあと、`src/slack/` と `src/chat/` が増えました。全体の依存の向きは決めていません。
 
-`src/sandbox/sandbox.ts` は約 1,100 行あります。コンテナの操作に加えて、実行の状態の保存と `decide` が返した操作の実行も担当するため、`src/factory/` と `src/sandbox/` が互いに依存しています。
+`src/sandbox/sandbox.ts` は約 1,100 行ありました。コンテナの操作に加えて、実行の状態の保存と `decide` が返した操作の実行も担当していたため、`src/factory/` と `src/sandbox/` が互いに依存していました。
 
 ## 決定
 
@@ -45,12 +45,13 @@ sources:
 
 ## 結果
 
-今のコードには、この決定に合わない所が残っています。分かっているのは次の 5 つです。
+- `AgentSandbox` は 1 つの Durable Object のままにする。コンテナは Durable Object に属し、実行の状態とアラームは一緒に保存する必要があるため。コンテナの操作は [`src/sandbox/sandbox.ts`](../../src/sandbox/sandbox.ts) の `Sandbox` に置き、[`src/factory/agent-sandbox.ts`](../../src/factory/agent-sandbox.ts) の `AgentSandbox` がそれを継承して実行を進める
+- 依存の向きは lint で確かめる（[`vite.config.ts`](../../vite.config.ts) の `no-restricted-imports`）。型だけの import も対象にする。フォルダを足すときは、ここにも足す
+- `src/github/` は、コミットするファイルの型を自分で持つ
 
-- `src/sandbox/` が `src/factory/` に依存している。実行の状態の保存と操作の実行を `src/factory/` に移し、`src/sandbox/` にはコンテナの操作だけを残す。[0005](0005-workflows-orchestrator.md) の実装は待たない
-- `src/github/` が、変更したファイルの型を `src/sandbox/` から読み込んでいる
+今のコードには、この決定に合わない所が残っています。分かっているのは次の 2 つです。
+
 - `Schedule`、`Proposal`、`Conversation` では、判断と通信が同じメソッドにある
 - `AgentSandbox` の `checkTask` が、`decide` を通さずに作業の時間切れを判断している
-- 依存の向きを確かめる自動の検査がない。最初の 2 つを直すときに加える
 
 [^functional-core]: Functional Core, Imperative Shell
