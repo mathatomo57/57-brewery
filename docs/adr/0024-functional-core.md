@@ -49,6 +49,6 @@ sources:
 - 依存の向きは lint で確かめる（[`vite.config.ts`](../../vite.config.ts) の `no-restricted-imports`）。型だけの import も対象にする。フォルダを足すときは、ここにも足す
 - `src/github/` は、コミットするファイルの型を自分で持つ
 - `AgentSandbox` の判断は `job-state.ts` の `decide` に置く。作業の時間切れもここで判断する
-- `Schedule`、`Proposal`、`Conversation` の判断は、それぞれ `schedule-state.ts`、`proposal-state.ts`、`conversation-state.ts` に置く。Issue を作れたか分からないときの判断は、予定と案で同じ `issue-creation.ts` を使う
+- `Schedule`、`Proposal`、`Conversation` の判断はそれぞれ `schedule-state.ts`、`proposal-state.ts`、`conversation-state.ts` に置く。Issue を作れたか分からないときの判断は予定と案で同じ `issue-creation.ts` を使う
 
 [^functional-core]: Functional Core, Imperative Shell
