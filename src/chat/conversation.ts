@@ -1,37 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
 import { propose } from "../factory/proposal";
-import type { Draft } from "../factory/proposal";
+import type { Draft } from "../factory/proposal-state";
 import { postReply, readThreadStart } from "../slack/slack";
 import { askClaude } from "./claude";
 import type { Turn } from "./claude";
+import {
+	addMessage,
+	buildAnswerTurns,
+	decideAnswer,
+	finishAnswer,
+	keepRecent,
+} from "./conversation-state";
+import type { IncomingMessage, Question, StoredConversation } from "./conversation-state";
 import { createToolRunner, tools } from "./tools";
 
 export const conversationKey = "conversation";
-// Older turns are forgotten, because every answer sends all of them again.
-const maxTurns = 40;
-const maxSeen = 100;
-
-export type IncomingMessage = {
-	channel: string;
-	// The time of the first message, which identifies the thread
-	thread: string;
-	// The time of this message, which identifies it in the channel
-	ts: string;
-	text: string;
-	isMention: boolean;
-};
-
-type Question = Pick<IncomingMessage, "ts" | "text">;
-
-export type StoredConversation = Pick<IncomingMessage, "channel" | "thread"> & {
-	turns: Array<Turn>;
-	waiting: Array<Question>;
-	// Slack can send the same message more than once.
-	seen: Array<string>;
-	// The number of questions for which Claude was asked. If it is still set when
-	// an alarm starts, the previous one stopped before it could finish.
-	answering?: number;
-};
 
 export const failureReply =
 	"うまく答えられませんでした。混み合っているか、1日の利用料の上限に達した可能性があります。少し待ってから、もう一度書いてください。";
@@ -72,31 +55,19 @@ function describeTime(ts: string): string {
 	});
 }
 
-// The first turn must be from the owner.
-function keepRecent(turns: Array<Turn>): Array<Turn> {
-	const recent = turns.slice(-maxTurns);
-	return recent.slice(recent.findIndex(({ role }) => role === "user"));
-}
-
 // One object for each thread in Slack
 export class Conversation extends DurableObject<Env> {
 	private isAnswering = false;
 
 	// Slack waits for this, so the alarm writes the answer.
 	async receive(message: IncomingMessage): Promise<"Recorded" | "Ignored"> {
-		const { channel, thread, ts, text, isMention } = message;
-		const stored = this.read();
+		const conversation = addMessage(this.read(), message);
 
-		if (stored ? stored.seen.includes(ts) : !isMention) {
+		if (!conversation) {
 			return "Ignored";
 		}
 
-		const current = stored ?? { channel, thread, turns: [], waiting: [], seen: [] };
-		this.ctx.storage.kv.put<StoredConversation>(conversationKey, {
-			...current,
-			waiting: [...current.waiting, { ts, text }],
-			seen: [...current.seen, ts].slice(-maxSeen),
-		});
+		this.write(conversation);
 
 		// Otherwise, the running alarm sets the next one.
 		if (!this.isAnswering) {
@@ -110,24 +81,22 @@ export class Conversation extends DurableObject<Env> {
 	// money again and could post the answer twice.
 	async alarm(): Promise<void> {
 		const conversation = this.read();
+		const answer = conversation && decideAnswer(conversation);
 
-		if (!conversation || conversation.waiting.length === 0) {
+		if (!answer) {
 			return;
 		}
 
-		const { channel, thread, turns, waiting, answering } = conversation;
-		const questions = waiting.slice(0, answering ?? waiting.length);
+		const { channel, thread, turns } = conversation;
+		const { questions, canAsk } = answer;
 		let added: Array<Turn> = [];
 		let reply = failureReply;
 		let drafts: Array<Draft> = [];
 		this.isAnswering = true;
 
 		try {
-			if (answering === undefined) {
-				this.ctx.storage.kv.put<StoredConversation>(conversationKey, {
-					...conversation,
-					answering: questions.length,
-				});
+			if (canAsk) {
+				this.write({ ...conversation, answering: questions.length });
 				added = [{ role: "user", content: await this.describe(conversation, questions) }];
 				const proposed: Array<Draft> = [];
 				reply = await askClaude(this.env, {
@@ -136,17 +105,8 @@ export class Conversation extends DurableObject<Env> {
 					tools,
 					runTool: createToolRunner(this.env, proposed),
 				});
-				added.push({ role: "assistant", content: reply });
+				added.push(...buildAnswerTurns(reply, proposed));
 				drafts = proposed;
-
-				// Claude remembers only the text of its answers, so this keeps the
-				// drafts for the next question.
-				if (drafts.length > 0) {
-					added.push({
-						role: "user",
-						content: `(記録)この返事の下に表示した案:\n${JSON.stringify(drafts)}`,
-					});
-				}
 			}
 		} catch (error) {
 			console.error("Could not answer in Slack", error);
@@ -156,17 +116,10 @@ export class Conversation extends DurableObject<Env> {
 		await this.showDrafts({ channel, thread }, drafts);
 		this.isAnswering = false;
 
-		// More messages can have arrived in the meantime.
-		const latest = this.read() ?? conversation;
-		const rest = latest.waiting.slice(questions.length);
-		this.ctx.storage.kv.put<StoredConversation>(conversationKey, {
-			...latest,
-			turns: keepRecent([...turns, ...added]),
-			waiting: rest,
-			answering: undefined,
-		});
+		const finished = finishAnswer(this.read() ?? conversation, questions.length, added);
+		this.write(finished);
 
-		if (rest.length > 0) {
+		if (finished.waiting.length > 0) {
 			await this.ctx.storage.setAlarm(Date.now());
 		}
 	}
@@ -213,5 +166,9 @@ export class Conversation extends DurableObject<Env> {
 
 	private read(): StoredConversation | undefined {
 		return this.ctx.storage.kv.get<StoredConversation>(conversationKey);
+	}
+
+	private write(conversation: StoredConversation): void {
+		this.ctx.storage.kv.put<StoredConversation>(conversationKey, conversation);
 	}
 }

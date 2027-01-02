@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { ScheduleDraft, WorkDraft } from "../factory/proposal";
-import type { Draft } from "../factory/proposal";
+import { ScheduleDraft, WorkDraft } from "../factory/proposal-state";
+import type { Draft } from "../factory/proposal-state";
 import { createToken } from "../factory/publish";
 import { callGitHub, GitHubError } from "../github/github-api";
 import { findRepository } from "../github/repositories";
