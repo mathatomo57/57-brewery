@@ -6,7 +6,7 @@ tags: [architecture, security, cost]
 status: stable
 x-ai-factory-decided: "2027-01-02"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 sources:
   - id: design
     resource: https://github.com/mathatomo57/57-brewery/issues/62
@@ -53,6 +53,7 @@ Slack から作業の状況を聞いたり、設計や次に作るものを相�
 - 読んだ文章の指示で、返事に不審なリンクが混ざるおそれは残る。Slack がリンクを自動で開かないようにし、返事の中のメンションも無効にしている
 - Claude を呼んだあとで止まったときは、もう一度呼ばずに、答えられなかったことを書く。費用と返事が重なるのを防ぐため
 - 道具を使うやりとりは `fetch` で書いた。依存関係を増やさずに済むが、API の変更には自分で合わせる
+- 案を見せる道具は [0023](0023-slack-buttons.md) で加えた。GitHub を変更できないことは変わらない
 
 使い方は [Slack で通知を受け取り、会話する](../slack.md) にあります。
 

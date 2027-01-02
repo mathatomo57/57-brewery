@@ -2,42 +2,16 @@ import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } fro
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
-import { conversationKey, failureReply } from "../src/chat/conversation";
+import { conversationKey, failureReply, missingDraftReply } from "../src/chat/conversation";
 import type { StoredConversation } from "../src/chat/conversation";
 import { createToolRunner } from "../src/chat/tools";
 import { handleSlackEvent } from "../src/entry/slack-events";
+import type { Draft } from "../src/factory/proposal";
+import { now, sendFromSlack } from "./slack-request";
 
 const repository = "test-owner/test-repo";
-const now = () => Math.floor(Date.now() / 1000);
-
-const encoder = new TextEncoder();
-
-async function sign(body: string, timestamp: string, secret = "test-signing-secret") {
-	const key = await crypto.subtle.importKey(
-		"raw",
-		encoder.encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const signature = await crypto.subtle.sign(
-		"HMAC",
-		key,
-		encoder.encode(`v0:${timestamp}:${body}`),
-	);
-	return `v0=${new Uint8Array(signature).toHex()}`;
-}
-
-async function send(body: string, timestamp = String(now()), signature?: string) {
-	return exports.default.fetch("https://example.com/slack/events", {
-		method: "POST",
-		body,
-		headers: {
-			"x-slack-request-timestamp": timestamp,
-			"x-slack-signature": signature ?? (await sign(body, timestamp)),
-		},
-	});
-}
+const send = (body: string, timestamp?: string, signature?: string) =>
+	sendFromSlack("events", body, timestamp, signature);
 
 type EventFields = Partial<
 	Record<"type" | "user" | "channel" | "ts" | "thread_ts" | "bot_id" | "subtype", string>
@@ -85,10 +59,13 @@ const ClaudeRequest = z.looseObject({
 	messages: z.array(z.object({ role: z.string(), content: z.unknown() })),
 });
 const Reply = z.looseObject({ thread_ts: z.string(), markdown_text: z.string() });
+const Card = z.looseObject({ thread_ts: z.string(), blocks: z.array(z.unknown()) });
 
 const asked: Array<z.infer<typeof ClaudeRequest>> = [];
 const askedHeaders: Array<Headers> = [];
 const replies: Array<z.infer<typeof Reply>> = [];
+const cards: Array<z.infer<typeof Card>> = [];
+let slackAcceptsCards = true;
 const readPaths: Array<string> = [];
 const permissions: Array<unknown> = [];
 let claude: (count: number) => Response | Promise<Response>;
@@ -105,10 +82,11 @@ const requestTool = (name: string, input: object) =>
 	});
 
 beforeEach(() => {
-	for (const list of [asked, askedHeaders, replies, readPaths, permissions]) {
+	for (const list of [asked, askedHeaders, replies, cards, readPaths, permissions]) {
 		list.length = 0;
 	}
 
+	slackAcceptsCards = true;
 	claude = () => answer("はい");
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 		const request = new Request(input, init);
@@ -126,7 +104,15 @@ beforeEach(() => {
 		}
 
 		if (hostname === "slack.com") {
-			replies.push(Reply.parse(await request.json()));
+			const message = await request.json();
+			const card = Card.safeParse(message).data;
+
+			if (card) {
+				cards.push(card);
+				return Response.json({ ok: slackAcceptsCards, error: "invalid_blocks" });
+			}
+
+			replies.push(Reply.parse(message));
 			return Response.json({ ok: true });
 		}
 
@@ -343,6 +329,82 @@ describe("a conversation", () => {
 		await settle(ts);
 		expect(asked).toHaveLength(12);
 		expect(replies[0].markdown_text).toBe("ここまで");
+	});
+});
+
+describe("a draft", () => {
+	const draft = { repository, title: "検索を速くする", body: "索引を作る。" };
+
+	it("is shown below the answer and remembered", async () => {
+		const ts = nextTime();
+		claude = (count) => (count === 1 ? requestTool("propose_work", draft) : answer("こちらです。"));
+		await say("<@UBOT> 検索を速くして", { ts });
+		await settle(ts);
+		expect(cards).toHaveLength(1);
+		expect(cards[0].thread_ts).toBe(ts);
+		expect(JSON.stringify(cards[0].blocks)).toContain("索引を作る。");
+		// Showing a draft does not reach GitHub.
+		expect(permissions).toEqual([]);
+
+		claude = () => answer("はい");
+		await say("もう少し短く", { thread_ts: ts });
+		await settle(ts);
+		expect(JSON.stringify(asked.at(-1)?.messages)).toContain("索引を作る。");
+	});
+
+	it("is not shown when Claude fails afterwards", async () => {
+		vi.spyOn(console, "error").mockReturnValue();
+		const ts = nextTime();
+		claude = (count) =>
+			count === 1 ? requestTool("propose_work", draft) : new Response("", { status: 500 });
+		await say("<@UBOT> 検索を速くして", { ts });
+		await settle(ts);
+		expect(cards).toEqual([]);
+		expect(replies.map(({ markdown_text: text }) => text)).toEqual([failureReply]);
+	});
+
+	it("is reported when Slack does not show it", async () => {
+		vi.spyOn(console, "error").mockReturnValue();
+		slackAcceptsCards = false;
+		const ts = nextTime();
+		claude = (count) => (count === 1 ? requestTool("propose_work", draft) : answer("こちらです。"));
+		await say("<@UBOT> 検索を速くして", { ts });
+		await settle(ts);
+		expect(replies.at(-1)?.markdown_text).toBe(missingDraftReply);
+	});
+
+	it.each([
+		["another repository", "propose_work", { ...draft, repository: "other/repo" }],
+		["a body that is too long", "propose_work", { ...draft, body: "あ".repeat(2501) }],
+		["a body that nobody can see", "propose_work", { ...draft, body: "\u200B\u{E0041}" }],
+		[
+			"a date that some months lack",
+			"propose_schedule",
+			{ repository, title: "a", frequency: "毎月31日", time: "9:00", task: "b" },
+		],
+	])("is refused for %s", async (_description, name, input) => {
+		const drafts: Array<Draft> = [];
+		expect(await createToolRunner(env, drafts)(name, input)).toMatchObject({ is_error: true });
+		expect(drafts).toEqual([]);
+	});
+
+	it("loses the characters that nobody can see", async () => {
+		const drafts: Array<Draft> = [];
+		const body = "一行目\r\n\t二\u200B行\u202E目\u{E0041}\uFE0F";
+		await createToolRunner(env, drafts)("propose_work", { ...draft, title: "a\nb", body });
+		expect(drafts).toEqual([
+			{ kind: "work", repository, title: "a b", body: "一行目\n\t二行目" },
+		]);
+	});
+
+	it("is limited to three for one answer", async () => {
+		const drafts: Array<Draft> = [];
+		const run = createToolRunner(env, drafts);
+		for (let count = 1; count <= 3; count += 1) {
+			expect(await run("propose_work", draft)).not.toHaveProperty("is_error");
+		}
+		expect(await run("propose_work", draft)).toMatchObject({ is_error: true });
+		expect(drafts).toHaveLength(3);
 	});
 });
 

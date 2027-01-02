@@ -6,7 +6,7 @@ tags: [architecture, security]
 status: stable
 x-ai-factory-decided: "2027-01-01"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T14:21:15Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:47:21Z" }
 sources:
   - id: alarms
     resource: https://developers.cloudflare.com/durable-objects/api/alarms/
@@ -41,6 +41,7 @@ sources:
 
 ## 結果
 
+- Slack で見せた案からも登録できる（[ADR 0023](0023-slack-buttons.md)）
 - 人が見ていない間も Claude の利用料がかかる。1 日の上限はふだんの依頼と共有する
 - 予定の一覧は Worker にはなく、GitHub の Issue で確認する
 - コンテナの通信の制限は変わらない

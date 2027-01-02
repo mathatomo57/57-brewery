@@ -4,9 +4,11 @@ import { GitHubError } from "../github/github-api";
 import { openPullRequest } from "../factory/publish";
 import { maxPromptBytes } from "../sandbox/sandbox";
 import { handleSlackEvent } from "./slack-events";
+import { handleSlackInteraction } from "./slack-interactions";
 import { handleWebhook } from "./webhook";
 
 export { Conversation } from "../chat/conversation";
+export { Proposal } from "../factory/proposal";
 export { Schedule } from "../factory/schedule";
 export { Outbound } from "../sandbox/outbound";
 export { AgentSandbox } from "../sandbox/sandbox";
@@ -51,6 +53,10 @@ export default {
 
 		if (pathname === "/slack/events") {
 			return handleSlackEvent(request, env, ctx);
+		}
+
+		if (pathname === "/slack/interactions") {
+			return handleSlackInteraction(request, env, ctx);
 		}
 
 		if (!(await isAuthorized(request, env.API_TOKEN))) {

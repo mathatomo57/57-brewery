@@ -4,7 +4,7 @@ title: 画面で行う設定
 description: Cloudflare と GitHub の画面で行う設定の手順と理由。同じ環境を作り直すときに使う。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 ---
 
 # 画面で行う設定
@@ -76,12 +76,12 @@ Worker への登録は `npm run deploy -- --secrets-file <ファイル>` で行�
 
 ## ラベル
 
-[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md)、[ADR 0012](adr/0012-owner-written-issues.md) に合わせる。どのラベルも、オーナーが書いた Issue で有効になる。`57-brewer` と `allow-deps` は、予定から作った Issue でも使える。
+[`src/entry/webhook.ts`](../src/entry/webhook.ts) と [ADR 0004](adr/0004-dependency-approval.md)、[ADR 0012](adr/0012-owner-written-issues.md) に合わせる。どのラベルも、オーナーが書いた Issue で有効になる。`57-brewer` と `allow-deps` は、予定や Slack の案から作った Issue でも使える。
 
 | ラベル | 意味 | 付けてよい人 |
 |---|---|---|
 | `57-brewer` | この Issue で作業を始める。ファクトリーが作った PR にも、見分けるために自動で付く | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても無視される |
-| `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認 | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても承認にならない |
+| `allow-deps` | 依存関係のファイルを含む変更でも PR を作ってよいという承認。Slack のボタンで承認したときは自動で付く | オーナー（`GITHUB_OWNER_ID`）だけ。ほかの人が付けても承認にならない |
 | `57-brewer:schedule` | Issue の内容を予定として登録する。外すと止まる（[定期的に作業を頼む](schedule.md)） | オーナーだけ。ほかの人が付けても無視される |
 
 ## デプロイ

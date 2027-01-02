@@ -288,17 +288,25 @@ export class AgentSandbox extends DurableObject<Env> {
     return this.handle({ type: "work-requested", request, branch });
   }
 
-  // What to work on again if a schedule created this issue. The webhook cannot
-  // take the text from the issue, because the owner did not write it.
-  readScheduledRequest(): IssueRequest | undefined {
+  // What to work on again if a schedule or a proposal created this issue. The
+  // webhook cannot take the text from the issue, because the owner did not write it.
+  readStoredRequest(): IssueRequest | undefined {
     const job = this.ctx.storage.kv.get<IssueJob>(jobKey);
 
-    if (!job?.scheduled) {
+    if (!job?.scheduled && !job?.proposed) {
       return undefined;
     }
 
-    const { repository, issue, title, body, delivery } = job;
-    return { repository, issue, title, body, delivery, scheduled: true };
+    const { repository, issue, title, body, delivery, scheduled, proposed } = job;
+    return {
+      repository,
+      issue,
+      title,
+      body,
+      delivery,
+      ...(scheduled && { scheduled }),
+      ...(proposed && { proposed }),
+    };
   }
 
   // Called when GitHub Actions reports that the checks of a pull request the
@@ -319,6 +327,19 @@ export class AgentSandbox extends DurableObject<Env> {
 
   async approveDependencies(approved: boolean): Promise<void> {
     await this.handle({ type: "approval-changed", approved });
+  }
+
+  // Called for the button on a notice. Returns false if the changes of that
+  // notice do not wait any more, so that the button cannot approve others.
+  async approveWaiting(deadline: number): Promise<boolean> {
+    const { job, approvalDeadline } = this.readJobState();
+
+    if (job?.phase !== "waiting" || approvalDeadline !== deadline) {
+      return false;
+    }
+
+    await this.handle({ type: "approval-changed", approved: true });
+    return true;
   }
 
   async alarm(): Promise<void> {
@@ -711,7 +732,12 @@ export class AgentSandbox extends DurableObject<Env> {
   // it on Slack also when GitHub did not take the comment.
   private async comment(job: IssueJob, comment: IssueComment): Promise<void> {
     await this.commentOnGitHub(job, comment);
-    await notifyComment(this.env, job, comment);
+    await notifyComment(
+      this.env,
+      job,
+      comment,
+      this.ctx.storage.kv.get<number>(approvalDeadlineKey),
+    );
   }
 
   private async commentOnGitHub(job: IssueJob, comment: IssueComment): Promise<void> {

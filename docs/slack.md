@@ -1,10 +1,10 @@
 ---
 type: Playbook
 title: Slack で通知を受け取り、会話する
-description: Slack アプリを作って登録する手順、会話のしかた、通知するものの一覧。
+description: Slack アプリを作って登録する手順、会話とボタンの使い方、通知するものの一覧。
 tags: [operations]
 status: stable
-generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:10:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:41:33Z" }
 sources:
   - id: manifest
     resource: https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests
@@ -13,13 +13,13 @@ sources:
 
 # Slack で通知を受け取り、会話する
 
-オーナーの操作が必要になったときに、ボットがメンションを付けて Slack のチャンネルに投稿します。ボットに話しかければ、作業の状況や設計の相談にも答えます。設計の理由は [ADR 0021](adr/0021-slack-bot.md) と [ADR 0022](adr/0022-slack-conversation.md) にあります。
+オーナーの操作が必要になったときに、ボットがメンションを付けて Slack のチャンネルに投稿します。ボットに話しかければ、作業の状況や設計の相談にも答え、頼めば依頼や予定の案を出します。設計の理由は [ADR 0021](adr/0021-slack-bot.md)、[ADR 0022](adr/0022-slack-conversation.md)、[ADR 0023](adr/0023-slack-buttons.md) にあります。
 
 設定しなければ、通知も会話もしません。ほかの機能はそのまま使えます。
 
 ## 設定する
 
-1. [Slack アプリの管理画面](https://api.slack.com/apps?new_app=1) で、マニフェストからアプリを作る方法を選び、[`slack-app.json`](../slack-app.json) の内容を貼り付ける。[^manifest] `request_url` の `YOUR-WORKER.workers.dev` は自分の Worker のホスト名に変える
+1. [Slack アプリの管理画面](https://api.slack.com/apps?new_app=1) で、マニフェストからアプリを作る方法を選び、[`slack-app.json`](../slack-app.json) の内容を貼り付ける。[^manifest] 2 か所の `request_url` にある `YOUR-WORKER.workers.dev` は自分の Worker のホスト名に変える
 2. 作ったアプリをワークスペースにインストールし、「OAuth & Permissions」に表示される `xoxb-` で始まるトークンを控える。「Basic Information」の Signing Secret も控える
 3. 通知と会話に使うチャンネルを作り、`/invite @57-brewer` でボットを招待する
 4. `settings.env` に 2 つの値を書く
@@ -38,9 +38,24 @@ sources:
 
 - 答えるのは、`SLACK_OWNER_ID` の人が書いたものだけ
 - 対象リポジトリの Issue、PR、ファイルを読んで答える。リポジトリに関係のない質問にも答える
-- Issue の作成や作業の開始はできない。頼むと、Issue に貼り付けられる案を書く
 - スレッドが長くなると、古いやりとりから忘れる。話題が変わったら、新しいスレッドで始めるとよい
 - 利用料は、作業と同じ 1 日の上限に含まれる
+
+## 作業や予定を頼む
+
+会話の中で「検索を速くして」「毎週月曜の 9 時に文書を直して」のように頼むと、ボットが案の全文とボタンを表示します。
+
+| ボタン | 押すと起きること |
+|---|---|
+| 作って始める | 案の内容で Issue を作り、作業を始める |
+| 登録する | 案の内容で Issue を作り、[予定](schedule.md)として登録する |
+| 承認する | 依存関係の変更を PR に反映する。承認を求める通知に付く |
+
+- ボタンを押すまで、何も始まらない。使えるのは `SLACK_OWNER_ID` の人だけ
+- 案の内容は対象リポジトリの Issue にそのまま書かれる。公開リポジトリなら誰でも読めるので、押す前に全文を確認する
+- 案を直したいときは、スレッドで頼むと新しい案が出る。古い案のボタンも使えるので、押し間違えに注意する
+- 承認のボタンが使えるのは、その通知の変更が承認を待っている間だけ。変わったファイルは通知のリンク先のコメントで確認する
+- PR のマージと、予定の変更や停止は GitHub で行う
 
 ## 通知するもの
 
@@ -59,6 +74,11 @@ sources:
 
 - メンションを付けても何も返らないときは、「App Manifest」の画面で `request_url` が確認済みかを見る。`SLACK_OWNER_ID` と `SLACK_CHANNEL_ID` も確認する
 - 「うまく答えられませんでした」と返るときは、Worker のログで `Could not answer in Slack` を探す
+
+## ボタンを押しても動かないとき
+
+- ボタンを押してエラーが出るときは、「App Manifest」の画面で `interactivity` の `request_url` を確認する
+- 案の下に理由が書かれたときは、その内容に従う。詳しい原因は、Worker のログで `Could not carry out a proposal` を探す
 
 ## 通知が届かないとき
 

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ScheduleDraft, WorkDraft } from "../factory/proposal";
+import type { Draft } from "../factory/proposal";
 import { createToken } from "../factory/publish";
 import { callGitHub, GitHubError } from "../github/github-api";
 import { findRepository } from "../github/repositories";
@@ -7,6 +9,8 @@ import type { Tool, ToolResult } from "./claude";
 // Keeps one result from filling the conversation, which costs money.
 const maxResultLength = 20_000;
 const maxComments = 30;
+// For one answer
+const maxDrafts = 3;
 
 const User = z.object({ login: z.string() }).nullable();
 const Issue = z.object({
@@ -167,25 +171,70 @@ const definitions = {
 	),
 };
 
-export const tools: Array<Tool> = Object.entries(definitions).map(
+// These only show a draft to the owner, who decides with a button.
+const draftDefinitions = {
+	propose_work: {
+		description:
+			"Claude Codeへの依頼の案を、ボタンと一緒にオーナーに見せる。オーナーがボタンを押すと、Issueが作られて作業が始まる。bodyには、目的、してほしいこと、しないこと、確かめ方を、会話を読んでいない人にも分かるように2,500字以内で書く。",
+		input: WorkDraft,
+		create: (input: unknown) => {
+			const parsed = WorkDraft.safeParse(input);
+			return parsed.success
+				? { draft: { kind: "work" as const, ...parsed.data } }
+				: { error: z.prettifyError(parsed.error) };
+		},
+	},
+	propose_schedule: {
+		description:
+			"決まった日時に繰り返す作業の案を、ボタンと一緒にオーナーに見せる。オーナーがボタンを押すと、予定が登録される。frequencyは「毎日」「毎週月曜日」「毎月1日」(28日まで)、timeは日本時間で「9:00」の形で書く。taskには毎回することを2,500字以内で書く。作業ではリポジトリの外のサイトに接続できない。",
+		input: ScheduleDraft,
+		create: (input: unknown) => {
+			const parsed = ScheduleDraft.safeParse(input);
+			return parsed.success
+				? { draft: { kind: "schedule" as const, ...parsed.data } }
+				: { error: z.prettifyError(parsed.error) };
+		},
+	},
+};
+
+export const tools: Array<Tool> = Object.entries({ ...definitions, ...draftDefinitions }).map(
 	([name, { description, input }]) => ({
 		name,
 		description,
-		input_schema: z.toJSONSchema(input),
+		input_schema: z.toJSONSchema(input, { io: "input" }),
 	}),
 );
 
-// Returns the function that Claude's requests go through. All tools only read,
-// and only from the repositories of the factory.
-export function createToolRunner(env: Env): (name: string, input: unknown) => Promise<ToolResult> {
+// Returns the function that Claude's requests go through. The tools only read,
+// and only from the repositories of the factory, or add to `drafts`.
+export function createToolRunner(
+	env: Env,
+	drafts: Array<Draft> = [],
+): (name: string, input: unknown) => Promise<ToolResult> {
 	// One token for each repository
 	const tokens = new Map<string, Promise<string>>();
 
 	return async (name, input) => {
 		try {
 			const definition = Object.entries(definitions).find(([key]) => key === name)?.[1];
+			const draftDefinition = Object.entries(draftDefinitions).find(([key]) => key === name)?.[1];
 			const requested = z.object({ repository: z.string() }).safeParse(input).data?.repository;
 			const target = requested && findRepository(env, requested);
+
+			if (draftDefinition && target) {
+				const { draft, error } = draftDefinition.create(input);
+
+				if (!draft) {
+					return { content: error, is_error: true };
+				}
+
+				if (drafts.length >= maxDrafts) {
+					return { content: `一度に見せられる案は${maxDrafts}つまでです。`, is_error: true };
+				}
+
+				drafts.push({ ...draft, repository: target });
+				return { content: "返事のすぐ下に、案の全文とボタンを表示します。まだ何も始まっていません。" };
+			}
 
 			if (!definition || !target) {
 				return { content: "この道具かリポジトリは使えません。", is_error: true };

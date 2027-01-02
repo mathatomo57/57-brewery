@@ -6,7 +6,7 @@ tags: [security, github]
 status: stable
 x-ai-factory-decided: "2026-12-30"
 x-ai-factory-implementation: done
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-30T14:51:05Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2027-01-01T16:47:21Z" }
 sources:
   - id: pr-7
     resource: https://github.com/mathatomo57/57-brewery/pull/7
@@ -31,6 +31,7 @@ sources:
 
 ## 結果
 
+- 承認は Slack のボタンでもできる（[ADR 0023](0023-slack-buttons.md)）
 - 頼んでいない依存関係の変更に、PR になる前に気づける
 - 人が直接作った PR は対象にならない
 - 承認は 1 回の実行ごとに必要になる。変更が消えて PR を作れなかったときだけ、次の実行に引き継ぐ
