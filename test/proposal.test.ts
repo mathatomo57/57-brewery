@@ -136,9 +136,10 @@ describe("a proposal", () => {
 	it("shows all of its text literally, and does nothing by itself", async () => {
 		const value = await show(work);
 		expect(posted[0].blocks).toContainEqual({
-			type: "section",
-			text: { type: "plain_text", text: work.body, emoji: false },
-			expand: true,
+			type: "rich_text",
+			elements: [
+				{ type: "rich_text_preformatted", elements: [{ type: "text", text: work.body }] },
+			],
 		});
 		expect(posted[0]).toMatchObject({ channel: "C01", thread_ts: "1.1" });
 		expect(value).toMatch(/^[\da-f-]{36}$/);

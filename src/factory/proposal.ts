@@ -9,8 +9,7 @@ import { buildScheduleBody, describeTime, nextRun, parseSchedule } from "./sched
 
 export const proposalKey = "proposal";
 export const acceptAction = "accept-proposal";
-// Slack shows up to 3,000 characters in one block, and the owner has to see
-// everything that is accepted.
+// The owner has to read everything that is accepted.
 const maxTextLength = 2500;
 
 // Characters that nobody can see could hide instructions from the owner.
@@ -92,7 +91,7 @@ function buildCard(draft: Draft, id: string, result?: string, canPress = result 
 		blocks: [
 			textBlock(heading),
 			literalBlock(details.join("\n")),
-			literalBlock(isWork ? draft.body : draft.task),
+			literalBlock(isWork ? draft.body : draft.task, true),
 			...(result === undefined ? [] : [textBlock(result)]),
 			...(canPress
 				? [

@@ -38,10 +38,18 @@ export function buildMessage(owner: string, { text, url, title }: SlackNotice): 
 
 const plainText = (text: string) => ({ type: "plain_text", text, emoji: false });
 
-// Shows the text exactly as it is, and all of it. Slack accepts up to 3,000
-// characters.
-export function literalBlock(text: string): object {
-	return { type: "section", text: plainText(text), expand: true };
+// Shows the text exactly as it is. A section block would join its lines. With
+// `isLong`, it is in a frame that also keeps the spaces.
+export function literalBlock(text: string, isLong = false): object {
+	return {
+		type: "rich_text",
+		elements: [
+			{
+				type: isLong ? "rich_text_preformatted" : "rich_text_section",
+				elements: [{ type: "text", text }],
+			},
+		],
+	};
 }
 
 // `text` is the formatting of Slack, so it must not contain text from elsewhere.
