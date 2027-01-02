@@ -5,7 +5,6 @@
 * [0003 コンテナの通信は許可したものだけを通す](0003-outbound-allowlist.md) - コンテナから通信できる相手を AI Gateway、自分のリポジトリの clone、npm のダウンロードに限る。
 * [0004 依存関係の変更には承認を求める](0004-dependency-approval.md) - package.json や lock ファイルが変わったら、オーナーが承認するまで PR を作らない。
 * [0005 進行役を Cloudflare Workflows に移す](0005-workflows-orchestrator.md) - 実行の手順は Workflows が進め、変更は AgentSandbox の Durable Object のストレージに保存し、AgentSandbox は作業場の操作に専念する。
-* [0006 コードを役割で 4 つに分ける](0006-code-modules.md) - src を entry、factory、sandbox、github に分け、手順の順番は factory だけが知る。
 * [0007 費用に上限を設ける](0007-cost-limits.md) - Claude の利用料、タスクの時間、自動修正の回数、コンテナの起動時間に上限を設ける。
 * [0008 PR の検査は GitHub Actions で行い、ファクトリーには変更させない](0008-checks-outside-factory.md) - テスト、型チェック、lint は GitHub Actions で実行し、検査の設定は人が管理する。
 * [0009 検査に失敗した PR を 2 回まで自動で直す](0009-fix-failed-checks.md) - GitHub Actions の検査が失敗した PR を、同じブランチで直し、1 つの依頼につき 2 回までコミットを追加する。
@@ -21,6 +20,11 @@
 * [0021 Slack とはボットでやりとりする](0021-slack-bot.md) - 操作が必要なことを Worker が Slack のボットで知らせ、Claude Code の出力とトークンは Slack とコンテナに渡さない。
 * [0022 Slack の会話はコンテナを使わず、読むだけの Claude が答える](0022-slack-conversation.md) - スレッドごとの Durable Object が Worker から Claude を呼び、GitHub を読む道具だけを渡して、オーナーだけに答える。
 * [0023 Slack のボタンで、表示した案のとおりに作業を始める](0023-slack-buttons.md) - 会話の Claude は案を出すだけにし、オーナーがボタンを押したら、保存しておいた案のとおりに Worker が実行する。
+* [0024 判断と実行を分け、依存を一方向にする](0024-functional-core.md) - Functional Core, Imperative Shell の形を全体の方針にし、src の 6 つのフォルダの役割と依存の向きを決める。
+
+# 置き換えた ADR
+
+* [0006 コードを役割で 4 つに分ける](0006-code-modules.md) - src を entry、factory、sandbox、github に分け、手順の順番は factory だけが知る。0024 に置き換えた。
 
 # ほかの文書に移した ADR
 
