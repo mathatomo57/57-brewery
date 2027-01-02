@@ -113,6 +113,17 @@ describe("notifyComment", () => {
 	});
 });
 
+describe("a notice about work that began in Slack", () => {
+	it("goes to the thread where it began", async () => {
+		const fetch = answerWith(() => Response.json({ ok: true }));
+		await notifyComment(env, { ...issue, slackThread: "1.1" }, comments.opened(notice.url));
+		expect(await new Request(...fetch.mock.calls[0]).json()).toMatchObject({
+			channel: "C01",
+			thread_ts: "1.1",
+		});
+	});
+});
+
 describe("the button for the approval", () => {
 	const place = { repository, issue: 1, title: issue.title };
 	const buttonIn = async (report: IssueComment, deadline?: number) => {

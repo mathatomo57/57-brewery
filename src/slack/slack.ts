@@ -15,7 +15,14 @@ const maxReplyLength = 12_000;
 
 // A link to an issue or a pull request on GitHub, and what the owner should know
 // about it. `text` is always written in this repository, never by Claude Code.
-export type SlackNotice = { text: string; url: string; title: string; button?: SlackButton };
+// Without `thread`, it is a new message in the channel.
+export type SlackNotice = {
+	text: string;
+	url: string;
+	title: string;
+	thread?: string;
+	button?: SlackButton;
+};
 
 // `value` comes back when the owner presses the button. With `confirm`, Slack
 // asks first and shows this text.
@@ -94,7 +101,7 @@ export async function notifyOwner(env: Env, notice: SlackNotice): Promise<void> 
 	await send(
 		token,
 		"chat.postMessage",
-		{ channel, text, ...(blocks && { blocks }), ...withoutPreviews },
+		{ channel, thread_ts: notice.thread, text, blocks, ...withoutPreviews },
 		"Slack did not post the notice",
 	);
 }

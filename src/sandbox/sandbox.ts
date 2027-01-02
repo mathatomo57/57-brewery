@@ -297,7 +297,7 @@ export class AgentSandbox extends DurableObject<Env> {
       return undefined;
     }
 
-    const { repository, issue, title, body, delivery, scheduled, proposed } = job;
+    const { repository, issue, title, body, delivery, scheduled, proposed, slackThread } = job;
     return {
       repository,
       issue,
@@ -305,7 +305,7 @@ export class AgentSandbox extends DurableObject<Env> {
       body,
       delivery,
       ...(scheduled && { scheduled }),
-      ...(proposed && { proposed }),
+      ...(proposed && { proposed, slackThread }),
     };
   }
 
